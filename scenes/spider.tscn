@@ -1,0 +1,27 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/spider.gd" id="1_spider"]
+[ext_resource type="GradientTexture2D" path="res://resources/light_radial.tres" id="2_light"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_spider"]
+radius = 14.0
+
+[sub_resource type="CanvasItemMaterial" id="CanvasItemMaterial_glow"]
+blend_mode = 1
+light_mode = 1
+
+[node name="Spider" type="Area2D"]
+collision_layer = 16
+collision_mask = 2
+script = ExtResource("1_spider")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_spider")
+
+[node name="Glow" type="Sprite2D" parent="."]
+z_index = -1
+material = SubResource("CanvasItemMaterial_glow")
+position = Vector2(0, 7)
+scale = Vector2(0.16, 0.16)
+modulate = Color(1, 0.2, 0.25, 0.45)
+texture = ExtResource("2_light")

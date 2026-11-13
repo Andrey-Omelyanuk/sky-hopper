@@ -1,0 +1,7 @@
+.godot/
+*.tmp
+export.cfg
+export_presets.cfg
+
+# Локальный портативный Godot для запуска и тестов
+tools/godot/

@@ -1,0 +1,12 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/laser.gd" id="1_laser"]
+
+[sub_resource type="CanvasItemMaterial" id="CanvasItemMaterial_laser"]
+blend_mode = 1
+light_mode = 1
+
+[node name="Laser" type="Node2D"]
+z_index = 5
+material = SubResource("CanvasItemMaterial_laser")
+script = ExtResource("1_laser")

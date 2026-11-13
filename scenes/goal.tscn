@@ -1,0 +1,38 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/goal.gd" id="1_goal"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_goal"]
+size = Vector2(72, 150)
+
+[node name="Goal" type="Area2D"]
+collision_layer = 0
+collision_mask = 2
+monitorable = false
+script = ExtResource("1_goal")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+position = Vector2(0, -75)
+shape = SubResource("RectangleShape2D_goal")
+
+[node name="Visual" type="Node2D" parent="."]
+
+[node name="Pole" type="ColorRect" parent="Visual"]
+offset_left = -2.0
+offset_top = -112.0
+offset_right = 2.0
+offset_bottom = 0.0
+mouse_filter = 2
+color = Color(0.859, 0.914, 0.961, 1)
+
+[node name="Flag" type="Polygon2D" parent="Visual"]
+color = Color(1, 0.459, 0.4, 1)
+polygon = PackedVector2Array(2, -110, 60, -94, 2, -78)
+
+[node name="Base" type="ColorRect" parent="Visual"]
+offset_left = -16.0
+offset_top = -8.0
+offset_right = 16.0
+offset_bottom = 0.0
+mouse_filter = 2
+color = Color(0.051, 0.125, 0.188, 1)

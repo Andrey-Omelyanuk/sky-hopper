@@ -1,0 +1,34 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/platform.gd" id="1_platform"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_platform"]
+resource_local_to_scene = true
+size = Vector2(200, 32)
+
+[node name="Platform" type="StaticBody2D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("1_platform")
+
+[node name="Body" type="ColorRect" parent="."]
+offset_left = -100.0
+offset_top = -16.0
+offset_right = 100.0
+offset_bottom = 16.0
+mouse_filter = 2
+color = Color(0.2, 0.255, 0.361, 1)
+
+[node name="Top" type="ColorRect" parent="."]
+offset_left = -100.0
+offset_top = -16.0
+offset_right = 100.0
+offset_bottom = -10.0
+mouse_filter = 2
+color = Color(0.482, 0.847, 0.561, 1)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("RectangleShape2D_platform")
+
+[node name="Occluder" type="LightOccluder2D" parent="."]
+occluder_light_mask = 1

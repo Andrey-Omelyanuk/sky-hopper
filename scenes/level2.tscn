@@ -1,0 +1,452 @@
+[gd_scene load_steps=24 format=3]
+
+[ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
+[ext_resource type="PackedScene" path="res://scenes/rock_platform.tscn" id="2_rock_platform"]
+[ext_resource type="PackedScene" path="res://scenes/coin.tscn" id="3_coin"]
+[ext_resource type="PackedScene" path="res://scenes/spike.tscn" id="4_spike"]
+[ext_resource type="PackedScene" path="res://scenes/goal.tscn" id="5_goal"]
+[ext_resource type="PackedScene" path="res://scenes/player.tscn" id="6_player"]
+[ext_resource type="Script" path="res://scripts/hazard.gd" id="7_hazard"]
+[ext_resource type="PackedScene" path="res://scenes/cave.tscn" id="8_cave"]
+[ext_resource type="Shader" path="res://resources/vision_mask.gdshader" id="9_vision_shader"]
+[ext_resource type="Script" path="res://scripts/vision_mask.gd" id="10_vision_mask"]
+[ext_resource type="Script" path="res://scripts/fog_memory.gd" id="11_fog_memory"]
+[ext_resource type="Shader" path="res://resources/memory_mask.gdshader" id="12_memory_shader"]
+[ext_resource type="PackedScene" path="res://scenes/spider.tscn" id="13_spider"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_kill"]
+size = Vector2(4100, 300)
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_wall"]
+size = Vector2(60, 900)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_vision_mask"]
+shader = ExtResource("9_vision_shader")
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_memory_mask"]
+shader = ExtResource("12_memory_shader")
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_button_normal"]
+content_margin_left = 22.0
+content_margin_top = 12.0
+content_margin_right = 22.0
+content_margin_bottom = 12.0
+bg_color = Color(1, 0.459, 0.4, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_button_hover"]
+content_margin_left = 22.0
+content_margin_top = 12.0
+content_margin_right = 22.0
+content_margin_bottom = 12.0
+bg_color = Color(1, 0.545, 0.478, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_button_pressed"]
+content_margin_left = 22.0
+content_margin_top = 12.0
+content_margin_right = 22.0
+content_margin_bottom = 12.0
+bg_color = Color(0.878, 0.353, 0.31, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_button_focus"]
+draw_center = false
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1, 0.792, 0.6, 0.85)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_win_panel"]
+content_margin_left = 40.0
+content_margin_top = 30.0
+content_margin_right = 40.0
+content_margin_bottom = 30.0
+bg_color = Color(0.035, 0.071, 0.114, 0.94)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.831, 0.902, 1, 0.12)
+corner_radius_top_left = 20
+corner_radius_top_right = 20
+corner_radius_bottom_right = 20
+corner_radius_bottom_left = 20
+shadow_color = Color(0, 0, 0, 0.35)
+shadow_size = 18
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1_game")
+
+[node name="CaveBackdrop" type="CanvasLayer" parent="."]
+layer = -20
+
+[node name="Backdrop" type="ColorRect" parent="CaveBackdrop"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.024, 0.02, 0.018, 1)
+
+[node name="World" type="Node2D" parent="."]
+
+[node name="CaveTint" type="CanvasModulate" parent="World"]
+color = Color(0.16, 0.14, 0.12, 1)
+
+[node name="Ground" parent="World" instance=ExtResource("2_rock_platform")]
+position = Vector2(1920, 664)
+size = Vector2(3840, 48)
+
+[node name="Cave1" parent="World" instance=ExtResource("8_cave")]
+position = Vector2(320, 640)
+width = 640.0
+height = 420.0
+entrance_height = 370.0
+
+[node name="Cave2" parent="World" instance=ExtResource("8_cave")]
+position = Vector2(960, 640)
+width = 640.0
+height = 420.0
+entrance_height = 370.0
+crystal_color = Color(1, 0.722, 0.42, 1)
+
+[node name="Cave3" parent="World" instance=ExtResource("8_cave")]
+position = Vector2(1600, 640)
+width = 640.0
+height = 420.0
+entrance_height = 370.0
+
+[node name="Cave4" parent="World" instance=ExtResource("8_cave")]
+position = Vector2(2240, 640)
+width = 640.0
+height = 420.0
+entrance_height = 370.0
+crystal_color = Color(0.663, 0.545, 1, 1)
+
+[node name="Cave5" parent="World" instance=ExtResource("8_cave")]
+position = Vector2(2880, 640)
+width = 640.0
+height = 420.0
+entrance_height = 370.0
+
+[node name="Cave6" parent="World" instance=ExtResource("8_cave")]
+position = Vector2(3520, 640)
+width = 640.0
+height = 420.0
+entrance_height = 370.0
+crystal_color = Color(1, 0.722, 0.42, 1)
+
+[node name="Ledge1" parent="World" instance=ExtResource("2_rock_platform")]
+position = Vector2(420, 540)
+size = Vector2(200, 24)
+
+[node name="Ledge2" parent="World" instance=ExtResource("2_rock_platform")]
+position = Vector2(700, 450)
+size = Vector2(170, 24)
+
+[node name="Ledge3" parent="World" instance=ExtResource("2_rock_platform")]
+position = Vector2(980, 530)
+size = Vector2(180, 24)
+
+[node name="Ledge4" parent="World" instance=ExtResource("2_rock_platform")]
+position = Vector2(1270, 450)
+size = Vector2(180, 24)
+
+[node name="Ledge5" parent="World" instance=ExtResource("2_rock_platform")]
+position = Vector2(1560, 530)
+size = Vector2(160, 24)
+
+[node name="Ledge6" parent="World" instance=ExtResource("2_rock_platform")]
+position = Vector2(1850, 440)
+size = Vector2(200, 24)
+
+[node name="Ledge7" parent="World" instance=ExtResource("2_rock_platform")]
+position = Vector2(2130, 530)
+size = Vector2(160, 24)
+
+[node name="Ledge8" parent="World" instance=ExtResource("2_rock_platform")]
+position = Vector2(2420, 460)
+size = Vector2(190, 24)
+
+[node name="Ledge9" parent="World" instance=ExtResource("2_rock_platform")]
+position = Vector2(2710, 530)
+size = Vector2(170, 24)
+
+[node name="Ledge10" parent="World" instance=ExtResource("2_rock_platform")]
+position = Vector2(3000, 450)
+size = Vector2(180, 24)
+
+[node name="Ledge11" parent="World" instance=ExtResource("2_rock_platform")]
+position = Vector2(3300, 530)
+size = Vector2(180, 24)
+
+[node name="Ledge12" parent="World" instance=ExtResource("2_rock_platform")]
+position = Vector2(3550, 470)
+size = Vector2(150, 24)
+
+[node name="Spider1" parent="World" instance=ExtResource("13_spider")]
+position = Vector2(1450, 300)
+
+[node name="Spider2" parent="World" instance=ExtResource("13_spider")]
+position = Vector2(2600, 300)
+
+[node name="Coin1" parent="World" instance=ExtResource("3_coin")]
+position = Vector2(230, 605)
+
+[node name="Coin2" parent="World" instance=ExtResource("3_coin")]
+position = Vector2(420, 478)
+
+[node name="Coin3" parent="World" instance=ExtResource("3_coin")]
+position = Vector2(700, 388)
+
+[node name="Coin4" parent="World" instance=ExtResource("3_coin")]
+position = Vector2(980, 468)
+
+[node name="Coin5" parent="World" instance=ExtResource("3_coin")]
+position = Vector2(1270, 388)
+
+[node name="Coin6" parent="World" instance=ExtResource("3_coin")]
+position = Vector2(1560, 468)
+
+[node name="Coin7" parent="World" instance=ExtResource("3_coin")]
+position = Vector2(1850, 378)
+
+[node name="Coin8" parent="World" instance=ExtResource("3_coin")]
+position = Vector2(2130, 468)
+
+[node name="Coin9" parent="World" instance=ExtResource("3_coin")]
+position = Vector2(2420, 398)
+
+[node name="Coin10" parent="World" instance=ExtResource("3_coin")]
+position = Vector2(2710, 468)
+
+[node name="Coin11" parent="World" instance=ExtResource("3_coin")]
+position = Vector2(3000, 388)
+
+[node name="Coin12" parent="World" instance=ExtResource("3_coin")]
+position = Vector2(3300, 468)
+
+[node name="Coin13" parent="World" instance=ExtResource("3_coin")]
+position = Vector2(3550, 408)
+
+[node name="Coin14" parent="World" instance=ExtResource("3_coin")]
+position = Vector2(3600, 605)
+
+[node name="Spike1" parent="World" instance=ExtResource("4_spike")]
+position = Vector2(1120, 632)
+
+[node name="Spike2" parent="World" instance=ExtResource("4_spike")]
+position = Vector2(2050, 632)
+
+[node name="Spike3" parent="World" instance=ExtResource("4_spike")]
+position = Vector2(2920, 632)
+
+[node name="Goal" parent="World" instance=ExtResource("5_goal")]
+position = Vector2(3700, 640)
+
+[node name="KillZone" type="Area2D" parent="World"]
+position = Vector2(1920, 920)
+collision_layer = 0
+collision_mask = 2
+monitorable = false
+script = ExtResource("7_hazard")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="World/KillZone"]
+shape = SubResource("RectangleShape2D_kill")
+
+[node name="LeftWall" type="StaticBody2D" parent="World"]
+position = Vector2(20, 400)
+collision_layer = 1
+collision_mask = 0
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="World/LeftWall"]
+shape = SubResource("RectangleShape2D_wall")
+
+[node name="RightWall" type="StaticBody2D" parent="World"]
+position = Vector2(3820, 400)
+collision_layer = 1
+collision_mask = 0
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="World/RightWall"]
+shape = SubResource("RectangleShape2D_wall")
+
+[node name="Player" parent="World" instance=ExtResource("6_player")]
+position = Vector2(120, 600)
+
+[node name="VisionMask" type="CanvasLayer" parent="."]
+layer = 5
+script = ExtResource("10_vision_mask")
+
+[node name="Overlay" type="ColorRect" parent="VisionMask"]
+visible = false
+material = SubResource("ShaderMaterial_vision_mask")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(1, 1, 1, 1)
+
+[node name="Memory" type="CanvasLayer" parent="."]
+layer = 6
+follow_viewport_enabled = true
+
+[node name="FogMemory" type="Node2D" parent="Memory"]
+material = SubResource("ShaderMaterial_memory_mask")
+script = ExtResource("11_fog_memory")
+
+[node name="HUD" type="CanvasLayer" parent="."]
+layer = 10
+
+[node name="Root" type="Control" parent="HUD"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Coins" type="Label" parent="HUD/Root"]
+offset_left = 24.0
+offset_top = 16.0
+offset_right = 300.0
+offset_bottom = 52.0
+theme_override_colors/font_color = Color(1, 0.839, 0.42, 1)
+theme_override_font_sizes/font_size = 22
+text = "Монеты: 0 / 14"
+
+[node name="Deaths" type="Label" parent="HUD/Root"]
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -260.0
+offset_top = 16.0
+offset_right = -24.0
+offset_bottom = 52.0
+grow_horizontal = 0
+theme_override_colors/font_color = Color(0.741, 0.851, 0.949, 0.9)
+theme_override_font_sizes/font_size = 18
+text = "Смерти: 0"
+horizontal_alignment = 2
+
+[node name="Level" type="Label" parent="HUD/Root"]
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -220.0
+offset_top = 18.0
+offset_right = 220.0
+offset_bottom = 48.0
+grow_horizontal = 2
+theme_override_colors/font_color = Color(0.831, 0.902, 1, 0.55)
+theme_override_font_sizes/font_size = 18
+text = "УРОВЕНЬ 2 · ПЕЩЕРА"
+horizontal_alignment = 1
+
+[node name="Hint" type="Label" parent="HUD/Root"]
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -54.0
+offset_bottom = -22.0
+grow_vertical = 0
+theme_override_colors/font_color = Color(0.851, 0.918, 1, 0.8)
+theme_override_font_sizes/font_size = 16
+text = "A/D — движение   ·   Пробел — прыжок   ·   Мышь — прицел   ·   F — факел   ·   1/2 — оружие   ·   E/ЛКМ — выстрел   ·   Esc — меню"
+horizontal_alignment = 1
+
+[node name="Fade" type="ColorRect" parent="HUD"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.02, 0.031, 0.059, 0)
+
+[node name="WinPanel" type="Control" parent="HUD"]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Dim" type="ColorRect" parent="HUD/WinPanel"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.02, 0.043, 0.078, 0.72)
+
+[node name="Center" type="CenterContainer" parent="HUD/WinPanel"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Panel" type="PanelContainer" parent="HUD/WinPanel/Center"]
+theme_override_styles/panel = SubResource("StyleBoxFlat_win_panel")
+
+[node name="Box" type="VBoxContainer" parent="HUD/WinPanel/Center/Panel"]
+custom_minimum_size = Vector2(420, 0)
+theme_override_constants/separation = 16
+alignment = 1
+
+[node name="Title" type="Label" parent="HUD/WinPanel/Center/Panel/Box"]
+theme_override_colors/font_color = Color(1, 0.459, 0.4, 1)
+theme_override_font_sizes/font_size = 44
+text = "УРОВЕНЬ ПРОЙДЕН!"
+horizontal_alignment = 1
+
+[node name="Stats" type="Label" parent="HUD/WinPanel/Center/Panel/Box"]
+theme_override_colors/font_color = Color(0.859, 0.918, 1, 1)
+theme_override_font_sizes/font_size = 22
+text = "Монеты: 0 / 14
+Смерти: 0"
+horizontal_alignment = 1
+
+[node name="Again" type="Button" parent="HUD/WinPanel/Center/Panel/Box"]
+custom_minimum_size = Vector2(260, 52)
+size_flags_horizontal = 4
+theme_override_colors/font_color = Color(0.051, 0.09, 0.125, 1)
+theme_override_colors/font_focus_color = Color(0.051, 0.09, 0.125, 1)
+theme_override_colors/font_hover_color = Color(0.051, 0.09, 0.125, 1)
+theme_override_colors/font_pressed_color = Color(0.949, 0.976, 1, 1)
+theme_override_font_sizes/font_size = 20
+theme_override_styles/focus = SubResource("StyleBoxFlat_button_focus")
+theme_override_styles/hover = SubResource("StyleBoxFlat_button_hover")
+theme_override_styles/normal = SubResource("StyleBoxFlat_button_normal")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_button_pressed")
+text = "Играть снова  [R]"
+
+[node name="Menu" type="Button" parent="HUD/WinPanel/Center/Panel/Box"]
+custom_minimum_size = Vector2(260, 52)
+size_flags_horizontal = 4
+theme_override_colors/font_color = Color(0.051, 0.09, 0.125, 1)
+theme_override_colors/font_focus_color = Color(0.051, 0.09, 0.125, 1)
+theme_override_colors/font_hover_color = Color(0.051, 0.09, 0.125, 1)
+theme_override_colors/font_pressed_color = Color(0.949, 0.976, 1, 1)
+theme_override_font_sizes/font_size = 20
+theme_override_styles/focus = SubResource("StyleBoxFlat_button_focus")
+theme_override_styles/hover = SubResource("StyleBoxFlat_button_hover")
+theme_override_styles/normal = SubResource("StyleBoxFlat_button_normal")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_button_pressed")
+text = "В меню  [Esc]"

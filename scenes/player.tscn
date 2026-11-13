@@ -1,0 +1,222 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/player.gd" id="1_player"]
+[ext_resource type="Script" path="res://scripts/torch.gd" id="2_torch"]
+[ext_resource type="GradientTexture2D" path="res://resources/light_radial.tres" id="3_light"]
+[ext_resource type="Script" path="res://scripts/vision.gd" id="4_vision"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_player"]
+size = Vector2(20, 30)
+
+[sub_resource type="CanvasItemMaterial" id="CanvasItemMaterial_flame"]
+light_mode = 1
+
+[sub_resource type="CanvasItemMaterial" id="CanvasItemMaterial_glow"]
+blend_mode = 1
+light_mode = 1
+
+[node name="Player" type="CharacterBody2D"]
+collision_layer = 2
+collision_mask = 1
+floor_snap_length = 6.0
+script = ExtResource("1_player")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("RectangleShape2D_player")
+
+[node name="Visual" type="Node2D" parent="."]
+
+[node name="Facing" type="Node2D" parent="Visual"]
+
+[node name="Body" type="ColorRect" parent="Visual/Facing"]
+offset_left = -11.0
+offset_top = -15.0
+offset_right = 11.0
+offset_bottom = 15.0
+mouse_filter = 2
+color = Color(0.56, 0.91, 1, 1)
+
+[node name="Visor" type="ColorRect" parent="Visual/Facing"]
+offset_left = -9.0
+offset_top = -9.0
+offset_right = 9.0
+offset_bottom = -1.0
+mouse_filter = 2
+color = Color(0.043, 0.106, 0.169, 1)
+
+[node name="EyeLeft" type="ColorRect" parent="Visual/Facing"]
+offset_left = -6.0
+offset_top = -7.0
+offset_right = -2.0
+offset_bottom = -3.0
+mouse_filter = 2
+color = Color(0.56, 0.91, 1, 1)
+
+[node name="EyeRight" type="ColorRect" parent="Visual/Facing"]
+offset_left = 2.0
+offset_top = -7.0
+offset_right = 6.0
+offset_bottom = -3.0
+mouse_filter = 2
+color = Color(0.56, 0.91, 1, 1)
+
+[node name="Scarf" type="ColorRect" parent="Visual/Facing"]
+offset_left = -11.0
+offset_top = 7.0
+offset_right = 11.0
+offset_bottom = 12.0
+mouse_filter = 2
+color = Color(1, 0.459, 0.4, 1)
+
+[node name="ScarfTail" type="ColorRect" parent="Visual/Facing"]
+z_index = -1
+offset_left = -18.0
+offset_top = 7.0
+offset_right = -9.0
+offset_bottom = 11.0
+mouse_filter = 2
+color = Color(0.878, 0.353, 0.31, 1)
+
+[node name="Torch" type="Node2D" parent="Visual/Facing"]
+position = Vector2(13, -2)
+scale = Vector2(1.2, 1.2)
+script = ExtResource("2_torch")
+
+[node name="Glow" type="Sprite2D" parent="Visual/Facing/Torch"]
+z_index = -1
+material = SubResource("CanvasItemMaterial_glow")
+position = Vector2(0, -10)
+scale = Vector2(0.5, 0.5)
+modulate = Color(1, 0.42, 0.1, 0.2)
+texture = ExtResource("3_light")
+
+[node name="Handle" type="ColorRect" parent="Visual/Facing/Torch"]
+offset_left = -1.5
+offset_top = -2.0
+offset_right = 1.5
+offset_bottom = 12.0
+mouse_filter = 2
+color = Color(0.361, 0.239, 0.145, 1)
+
+[node name="Flame" type="Polygon2D" parent="Visual/Facing/Torch"]
+material = SubResource("CanvasItemMaterial_flame")
+position = Vector2(0, -4)
+color = Color(1, 0.58, 0.22, 1)
+polygon = PackedVector2Array(-6, 2, -2, -8, 0, -17, 2, -8, 6, 2, 0, -1)
+
+[node name="FlameCore" type="Polygon2D" parent="Visual/Facing/Torch"]
+material = SubResource("CanvasItemMaterial_flame")
+position = Vector2(0, -3)
+color = Color(1, 0.933, 0.6, 1)
+polygon = PackedVector2Array(-3, 1, 0, -10, 3, 1)
+
+[node name="Weapon" type="Node2D" parent="Visual/Facing"]
+visible = false
+
+[node name="Arm" type="ColorRect" parent="Visual/Facing/Weapon"]
+offset_left = 8.0
+offset_top = 4.0
+offset_right = 20.0
+offset_bottom = 8.0
+mouse_filter = 2
+color = Color(0.56, 0.91, 1, 1)
+
+[node name="Receiver" type="ColorRect" parent="Visual/Facing/Weapon"]
+offset_left = 18.0
+offset_top = 2.0
+offset_right = 36.0
+offset_bottom = 9.0
+mouse_filter = 2
+color = Color(0.302, 0.463, 0.541, 1)
+
+[node name="Barrel" type="ColorRect" parent="Visual/Facing/Weapon"]
+offset_left = 34.0
+offset_top = 3.0
+offset_right = 48.0
+offset_bottom = 7.0
+mouse_filter = 2
+color = Color(0.678, 0.871, 0.941, 1)
+
+[node name="Cell" type="ColorRect" parent="Visual/Facing/Weapon"]
+offset_left = 22.0
+offset_top = 3.0
+offset_right = 28.0
+offset_bottom = 8.0
+mouse_filter = 2
+color = Color(0.5, 0.961, 1, 1)
+
+[node name="Grip" type="ColorRect" parent="Visual/Facing/Weapon"]
+offset_left = 23.0
+offset_top = 9.0
+offset_right = 28.0	offset_bottom = 17.0
+mouse_filter = 2
+color = Color(0.239, 0.361, 0.431, 1)
+
+[node name="Muzzle" type="Marker2D" parent="Visual/Facing/Weapon"]
+position = Vector2(48, 5)
+
+[node name="FireballStaff" type="Node2D" parent="Visual/Facing"]
+visible = false
+
+[node name="Arm" type="ColorRect" parent="Visual/Facing/FireballStaff"]
+offset_left = 8.0
+offset_top = 4.0
+offset_right = 20.0
+offset_bottom = 8.0
+mouse_filter = 2
+color = Color(0.56, 0.91, 1, 1)
+
+[node name="Shaft" type="ColorRect" parent="Visual/Facing/FireballStaff"]
+offset_left = 14.0
+offset_top = 3.0
+offset_right = 46.0
+offset_bottom = 7.0
+mouse_filter = 2
+color = Color(0.424, 0.267, 0.145, 1)
+
+[node name="Wrap" type="ColorRect" parent="Visual/Facing/FireballStaff"]
+offset_left = 20.0
+offset_top = 2.0
+offset_right = 27.0
+offset_bottom = 8.0
+mouse_filter = 2
+color = Color(0.239, 0.361, 0.431, 1)
+
+[node name="OrbGlow" type="Sprite2D" parent="Visual/Facing/FireballStaff"]
+material = SubResource("CanvasItemMaterial_glow")
+position = Vector2(48, 5)
+scale = Vector2(0.34, 0.34)
+modulate = Color(1, 0.52, 0.16, 0.5)
+texture = ExtResource("3_light")
+
+[node name="Orb" type="Sprite2D" parent="Visual/Facing/FireballStaff"]
+material = SubResource("CanvasItemMaterial_glow")
+position = Vector2(48, 5)
+scale = Vector2(0.14, 0.14)
+modulate = Color(1, 0.82, 0.4, 1)
+texture = ExtResource("3_light")
+
+[node name="Muzzle" type="Marker2D" parent="Visual/Facing/FireballStaff"]
+position = Vector2(48, 5)
+
+[node name="Vision" type="Node2D" parent="."]
+position = Vector2(0, -7)
+script = ExtResource("4_vision")
+
+[node name="Light" type="PointLight2D" parent="Vision"]
+color = Color(1, 0.78, 0.52, 1)
+energy = 1.6
+shadow_enabled = true
+shadow_color = Color(0, 0, 0, 0.75)
+shadow_filter = 1
+shadow_filter_smooth = 2.0
+
+[node name="Camera2D" type="Camera2D" parent="."]
+position = Vector2(0, -50)
+position_smoothing_enabled = true
+position_smoothing_speed = 7.0
+zoom = Vector2(1.1, 1.1)
+limit_left = 0
+limit_top = -300
+limit_right = 3800
+limit_bottom = 720
