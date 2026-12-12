@@ -469,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn moonlight_is_cold_and_weak() {
+    fn moonlight_is_weak_and_cold_and_does_not_light_the_cave() {
         let ambient = AMBIENT;
         assert!(
             ambient.z > ambient.x,
@@ -479,10 +479,7 @@ mod tests {
             ambient.length() < 0.4,
             "moonlight should be weak: {ambient:?}"
         );
-    }
 
-    #[test]
-    fn moonlight_does_not_light_the_cave() {
         let level = Level::from_path(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../levels/level1.json"

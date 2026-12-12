@@ -11,6 +11,38 @@ fn is_in_cave(y: f32) -> bool {
 }
 
 #[test]
+fn drips_fall_from_the_cave_ceiling_periodically() {
+    let mut sim = Sim::new(&load_level(), DEFAULT_DT);
+    assert_eq!(sim.drips().all().len(), 3, "cave should have three drips");
+
+    let first = &sim.drips().all()[0];
+    assert!(
+        first.drop_pos().y >= first.pos.y && first.drop_pos().y <= first.landing_pos().y,
+        "the drop should be between the ceiling and the floor"
+    );
+    let before = first.progress();
+
+    for _ in 0..10 {
+        sim.step();
+    }
+    let first = &sim.drips().all()[0];
+    assert!(
+        (first.progress() - before).abs() > 0.001 || first.landed_tick.is_some(),
+        "the drip should be moving or landing"
+    );
+
+    let mut landed = false;
+    for _ in 0..240 {
+        sim.step();
+        if sim.drips().all()[0].landed_tick.is_some() {
+            landed = true;
+            break;
+        }
+    }
+    assert!(landed, "the drip should land within a few periods");
+}
+
+#[test]
 fn falling_into_the_first_pit_puts_the_player_in_the_cave_and_keeps_them_alive() {
     let mut sim = Sim::new(&load_level(), DEFAULT_DT);
     sim.set_player_position(sky_sim::Vec2::new(850.0, 600.0));
