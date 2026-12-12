@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/sim", "crates/bench", "crates/view"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+glam = { version = "0.34", features = ["serde"] }
+bevy_ecs = "0.20"
+macroquad = "0.4"
+
+[profile.bench]
+debug = true

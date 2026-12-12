@@ -1,0 +1,9 @@
+[package]
+name = "sky-view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sky-sim = { path = "../sim" }
+macroquad.workspace = true

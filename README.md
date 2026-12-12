@@ -276,3 +276,26 @@ godot --headless --path . --script tests/smoke_test.gd
 поля зрения, различимый объект переносит память на новое место, неразличимый
 сохраняет старое воспоминание, а память об исчезнувшем объекте стирается,
 когда герой снова смотрит на это место.
+
+## Rust-версия (эксперимент)
+
+Параллельно с Godot растёт Rust-версия: общий контракт уровня
+`levels/*.json`, фиксированный тик 60 Гц, AABB-коллизии, replay ввода,
+FOV-лучи, туман войны, метрики производительности и рендер на macroquad
+(`sky-view`) с ночным освещением, факелом и мягким FOV. Godot остаётся
+эталоном геймплея и визуала.
+
+Подробности и команды — в `rust/README.md`. Быстрый прогон:
+
+```sh
+cd rust
+cargo test
+cargo run -p sky-bench -- --replay ../levels/replays/jump_right.json --json
+cargo run --release -p sky-bench --bin scaling
+cargo run -p sky-view -- --replay ../levels/replays/jump_right.json
+# Скриншот на фиксированном тике:
+cargo run -p sky-view -- --replay ../levels/replays/jump_right.json \
+  --screenshot /tmp/rust_view.png --at-tick 140
+# Сравнение с Godot (когда движок доступен):
+./scripts/compare.sh
+```

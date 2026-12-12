@@ -1,0 +1,64 @@
+{
+  "format": 1,
+  "name": "level1_night_hills",
+  "world": {
+    "bounds": {
+      "min": { "x": -40.0, "y": -1000.0 },
+      "max": { "x": 3810.0, "y": 1050.0 }
+    },
+    "kill_plane_y": 750.0,
+    "gravity": 1500.0
+  },
+  "player_spawn": { "x": 120.0, "y": 600.0 },
+  "entities": [
+    { "kind": "platform", "name": "Ground1", "pos": { "x": 380.0, "y": 664.0 }, "size": { "x": 760.0, "y": 48.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ground2", "pos": { "x": 1160.0, "y": 664.0 }, "size": { "x": 560.0, "y": 48.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ground3", "pos": { "x": 2120.0, "y": 664.0 }, "size": { "x": 960.0, "y": 48.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ground4", "pos": { "x": 3200.0, "y": 664.0 }, "size": { "x": 1200.0, "y": 48.0 }, "casts_shadow": true },
+
+    { "kind": "platform", "name": "Platform1", "pos": { "x": 420.0, "y": 540.0 }, "size": { "x": 180.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Platform2", "pos": { "x": 660.0, "y": 440.0 }, "size": { "x": 160.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Platform3", "pos": { "x": 840.0, "y": 530.0 }, "size": { "x": 150.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Platform4", "pos": { "x": 1090.0, "y": 490.0 }, "size": { "x": 180.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Platform5", "pos": { "x": 1310.0, "y": 400.0 }, "size": { "x": 180.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Platform6", "pos": { "x": 1550.0, "y": 470.0 }, "size": { "x": 170.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Platform7", "pos": { "x": 1800.0, "y": 400.0 }, "size": { "x": 180.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Platform8", "pos": { "x": 2030.0, "y": 320.0 }, "size": { "x": 160.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Platform9", "pos": { "x": 2270.0, "y": 430.0 }, "size": { "x": 200.0, "y": 24.0 }, "casts_shadow": true },
+
+    { "kind": "platform", "name": "Crate1", "pos": { "x": 560.0, "y": 620.0 }, "size": { "x": 40.0, "y": 40.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Crate2", "pos": { "x": 1230.0, "y": 620.0 }, "size": { "x": 40.0, "y": 40.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Crate3", "pos": { "x": 2320.0, "y": 620.0 }, "size": { "x": 40.0, "y": 40.0 }, "casts_shadow": true },
+
+    { "kind": "house", "name": "House", "pos": { "x": 2960.0, "y": 640.0 }, "width": 560.0, "height": 260.0, "wall_thickness": 24.0, "door_height": 150.0 },
+    { "kind": "cave", "name": "Cave", "pos": { "x": 3470.0, "y": 640.0 }, "width": 380.0, "height": 220.0, "wall_thickness": 30.0, "entrance_height": 160.0 },
+
+    { "kind": "spider", "name": "Spider1", "pos": { "x": 3500.0, "y": 436.0 }, "trigger_radius": 90.0, "drop_delay": 0.06, "fall_gravity": 4200.0, "max_fall_speed": 1600.0, "recover_delay": 1.4, "climb_speed": 160.0 },
+
+    { "kind": "coin", "name": "Coin1", "pos": { "x": 250.0, "y": 605.0 } },
+    { "kind": "coin", "name": "Coin2", "pos": { "x": 420.0, "y": 478.0 } },
+    { "kind": "coin", "name": "Coin3", "pos": { "x": 660.0, "y": 378.0 } },
+    { "kind": "coin", "name": "Coin4", "pos": { "x": 840.0, "y": 468.0 } },
+    { "kind": "coin", "name": "Coin5", "pos": { "x": 1090.0, "y": 428.0 } },
+    { "kind": "coin", "name": "Coin6", "pos": { "x": 1310.0, "y": 338.0 } },
+    { "kind": "coin", "name": "Coin7", "pos": { "x": 1550.0, "y": 408.0 } },
+    { "kind": "coin", "name": "Coin8", "pos": { "x": 1800.0, "y": 338.0 } },
+    { "kind": "coin", "name": "Coin9", "pos": { "x": 2030.0, "y": 258.0 } },
+    { "kind": "coin", "name": "Coin10", "pos": { "x": 2270.0, "y": 368.0 } },
+    { "kind": "coin", "name": "Coin11", "pos": { "x": 1150.0, "y": 605.0 } },
+    { "kind": "coin", "name": "Coin12", "pos": { "x": 2450.0, "y": 605.0 } },
+    { "kind": "coin", "name": "Coin13", "pos": { "x": 3040.0, "y": 600.0 } },
+    { "kind": "coin", "name": "Coin14", "pos": { "x": 3470.0, "y": 605.0 } },
+
+    { "kind": "spike", "name": "Spike1", "pos": { "x": 1000.0, "y": 632.0 } },
+    { "kind": "spike", "name": "Spike2", "pos": { "x": 1900.0, "y": 632.0 } },
+    { "kind": "spike", "name": "Spike3", "pos": { "x": 2200.0, "y": 632.0 } },
+
+    { "kind": "goal", "name": "Goal", "pos": { "x": 3735.0, "y": 640.0 } },
+
+    { "kind": "wall", "name": "LeftWall", "pos": { "x": -40.0, "y": 300.0 }, "size": { "x": 60.0, "y": 900.0 } },
+    { "kind": "wall", "name": "RightWall", "pos": { "x": 3810.0, "y": 300.0 }, "size": { "x": 60.0, "y": 900.0 } },
+
+    { "kind": "kill_zone", "name": "KillZone", "pos": { "x": 1700.0, "y": 900.0 }, "size": { "x": 4700.0, "y": 300.0 } }
+  ]
+}

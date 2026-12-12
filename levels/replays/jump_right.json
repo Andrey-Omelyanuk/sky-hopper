@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "level": "level1_night_hills",
+  "tick_rate": 60,
+  "seed": 1,
+  "ticks": 230,
+  "frames": [
+    { "tick": 0, "move_x": 0.0, "jump": false },
+    { "tick": 90, "move_x": 1.0, "jump": false },
+    { "tick": 100, "move_x": 1.0, "jump": true },
+    { "tick": 122, "move_x": 1.0, "jump": false },
+    { "tick": 150, "move_x": 0.0, "jump": false },
+    { "tick": 170, "move_x": 0.0, "jump": true },
+    { "tick": 192, "move_x": 0.0, "jump": false }
+  ]
+}

@@ -5,3 +5,6 @@ export_presets.cfg
 
 # Локальный портативный Godot для запуска и тестов
 tools/godot/
+
+# Rust workspace
+rust/target/

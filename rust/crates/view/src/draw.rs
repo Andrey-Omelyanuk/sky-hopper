@@ -1,0 +1,1777 @@
+//! Macroquad rendering for the Rust simulation.
+//!
+//! This is the first M3 slice: a night sky, the level geometry from
+//! `levels/level1.json`, the player, the FOV overlay and optional fog-memory
+//! debug layers. Lighting is approximated with flat colours; the goal is to
+//! make the shape of the world and the vision cone comparable with Godot.
+
+use macroquad::prelude::*;
+use sky_sim::level::Entity;
+use sky_sim::vision::HALF_ANGLE;
+use sky_sim::{Level, Sim, SpiderState, FIREBALL_EXPLOSION_RADIUS};
+
+use crate::camera::Camera;
+use crate::lighting::Lighting;
+use crate::overlay::{build_wedges, direction};
+
+const FOG: Color = Color::new(0.01, 0.015, 0.03, 1.0);
+const UI_TEXT: Color = Color::new(0.85, 0.92, 1.0, 0.85);
+const UI_DIM: Color = Color::new(0.65, 0.75, 0.9, 0.55);
+const PLATFORM_BODY: Color = Color::new(0.2, 0.255, 0.361, 1.0);
+const PLATFORM_TOP: Color = Color::new(0.482, 0.847, 0.561, 1.0);
+const WALL_BODY: Color = Color::new(0.12, 0.13, 0.16, 1.0);
+const WALL_LIGHT: Color = Color::new(0.25, 0.28, 0.33, 1.0);
+const COIN_BODY: Color = Color::new(1.0, 0.792, 0.322, 1.0);
+const COIN_SHINE: Color = Color::new(1.0, 0.941, 0.722, 1.0);
+const SPIKE_COLOR: Color = Color::new(1.0, 0.365, 0.451, 1.0);
+const GOAL_POLE: Color = Color::new(0.859, 0.914, 0.961, 1.0);
+const GOAL_FLAG: Color = Color::new(1.0, 0.459, 0.4, 1.0);
+const PLAYER_BODY: Color = Color::new(0.56, 0.91, 1.0, 1.0);
+const PLAYER_VISOR: Color = Color::new(0.043, 0.106, 0.169, 1.0);
+const PLAYER_SCARF: Color = Color::new(1.0, 0.459, 0.4, 1.0);
+const PLAYER_SCARF_DARK: Color = Color::new(0.878, 0.353, 0.31, 1.0);
+const SPIDER_BODY: Color = Color::new(0.165, 0.129, 0.18, 1.0);
+const SPIDER_EYE: Color = Color::new(1.0, 0.365, 0.451, 1.0);
+
+const VISION_STEPS: usize = 720;
+const VISION_EDGE_SOFTNESS: f32 = 0.45;
+/// Visibility halo radius from `Vision.get_self_radius()`: 520 * 0.06.
+const SELF_RADIUS: f32 = 31.2;
+const TORCH_COLOR: Color = Color::new(1.0, 0.78, 0.52, 1.0);
+
+pub struct SceneFlags {
+    pub vision: bool,
+    pub memory: bool,
+    pub seen_grid: bool,
+}
+
+/// Which full-screen UI layer to draw on top of the world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenState {
+    Menu,
+    Playing,
+}
+
+/// Overlays that can be captured by `--screenshot --overlay`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayKind {
+    None,
+    Menu,
+    Win,
+}
+
+pub fn draw_frame(
+    level: &Level,
+    sim: &Sim,
+    camera: &Camera,
+    flags: &SceneFlags,
+    hud: bool,
+    lighting: &mut Lighting,
+) {
+    draw_sky(camera);
+
+    lighting.begin_world(level, sim, camera);
+    draw_world(level, sim, camera);
+    lighting.end_world();
+
+    if flags.vision {
+        draw_vision(sim, camera);
+        draw_self_halo(sim, camera, lighting);
+    }
+    if flags.memory {
+        draw_memory(sim, camera);
+    }
+    draw_player(sim, camera);
+    draw_weapons(sim, camera);
+    if flags.seen_grid {
+        draw_seen_grid(sim, camera);
+    }
+    if hud {
+        draw_hud(sim, camera, flags);
+    }
+
+    if !sim.player().alive {
+        draw_rectangle(
+            0.0,
+            0.0,
+            screen_width(),
+            screen_height(),
+            Color::new(0.02, 0.031, 0.059, 0.55),
+        );
+    }
+}
+
+/// Start menu and win screen, mirroring `scenes/menu.tscn` and `WinPanel`
+/// from `scenes/main.tscn`.
+pub fn draw_overlay(kind: OverlayKind, sim: &Sim, camera: &Camera) {
+    match kind {
+        OverlayKind::None => {}
+        OverlayKind::Menu => draw_menu(sim, camera),
+        OverlayKind::Win => draw_win(sim, camera),
+    }
+}
+
+fn draw_menu(sim: &Sim, camera: &Camera) {
+    let ui = camera.ui_scale();
+    draw_rectangle(
+        0.0,
+        0.0,
+        screen_width(),
+        screen_height(),
+        Color::new(0.02, 0.031, 0.059, 0.62),
+    );
+
+    let py = draw_panel(ui, 560.0, 400.0);
+    let mut y = py + 70.0 * ui;
+
+    draw_centered("SKY HOPPER", y, 58.0 * ui, Color::new(1.0, 0.459, 0.4, 1.0));
+    y += 44.0 * ui;
+    draw_centered(
+        &format!("Rust - {}", sim.level_meta().name),
+        y,
+        20.0 * ui,
+        Color::new(0.859, 0.918, 1.0, 0.85),
+    );
+    y += 52.0 * ui;
+
+    for line in [
+        "A/D move, Space jump",
+        "Mouse aims, E / LMB shoots",
+        "1/2 weapon, R restart",
+    ] {
+        draw_centered(line, y, 19.0 * ui, Color::new(0.741, 0.851, 0.949, 0.85));
+        y += 28.0 * ui;
+    }
+
+    y += 16.0 * ui;
+    draw_centered(
+        "Enter / Space - play",
+        y,
+        22.0 * ui,
+        Color::new(1.0, 0.792, 0.6, 1.0),
+    );
+    y += 32.0 * ui;
+    draw_centered(
+        "Esc - quit",
+        y,
+        18.0 * ui,
+        Color::new(0.741, 0.851, 0.949, 0.6),
+    );
+}
+
+fn draw_win(sim: &Sim, camera: &Camera) {
+    let ui = camera.ui_scale();
+    draw_rectangle(
+        0.0,
+        0.0,
+        screen_width(),
+        screen_height(),
+        Color::new(0.02, 0.043, 0.078, 0.72),
+    );
+
+    let py = draw_panel(ui, 460.0, 330.0);
+    let mut y = py + 60.0 * ui;
+    let gameplay = sim.gameplay();
+
+    draw_centered(
+        "LEVEL COMPLETE!",
+        y,
+        44.0 * ui,
+        Color::new(1.0, 0.459, 0.4, 1.0),
+    );
+    y += 56.0 * ui;
+    draw_centered(
+        &format!("Coins: {} / {}", gameplay.coins_taken, gameplay.coins_total),
+        y,
+        24.0 * ui,
+        Color::new(0.859, 0.918, 1.0, 1.0),
+    );
+    y += 34.0 * ui;
+    draw_centered(
+        &format!("Deaths: {}", gameplay.deaths),
+        y,
+        24.0 * ui,
+        Color::new(0.859, 0.918, 1.0, 1.0),
+    );
+    y += 50.0 * ui;
+    draw_centered(
+        "R - play again",
+        y,
+        22.0 * ui,
+        Color::new(1.0, 0.792, 0.6, 1.0),
+    );
+    y += 32.0 * ui;
+    draw_centered(
+        "Esc - menu",
+        y,
+        20.0 * ui,
+        Color::new(0.741, 0.851, 0.949, 0.7),
+    );
+}
+
+fn draw_panel(ui: f32, width: f32, height: f32) -> f32 {
+    let panel_width = width * ui;
+    let panel_height = height * ui;
+    let x = (screen_width() - panel_width) * 0.5;
+    let y = (screen_height() - panel_height) * 0.5;
+    draw_rectangle(
+        x,
+        y,
+        panel_width,
+        panel_height,
+        Color::new(0.035, 0.071, 0.114, 0.94),
+    );
+    draw_rectangle_lines(
+        x,
+        y,
+        panel_width,
+        panel_height,
+        1.0 * ui,
+        Color::new(0.831, 0.902, 1.0, 0.14),
+    );
+    y
+}
+
+fn draw_centered(text: &str, y: f32, size: f32, color: Color) {
+    let dimensions = measure_text(text, None, size as u16, 1.0);
+    draw_text(
+        text,
+        (screen_width() - dimensions.width) * 0.5,
+        y,
+        size,
+        color,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Background
+
+fn draw_sky(camera: &Camera) {
+    let width = screen_width();
+    let height = screen_height();
+    let top = Color::new(0.031, 0.055, 0.11, 1.0);
+    let bottom = Color::new(0.251, 0.376, 0.478, 1.0);
+    let bands = 40;
+    for i in 0..bands {
+        let t = (i as f32 + 0.5) / bands as f32;
+        let color = lerp_color(top, bottom, t.powf(0.75));
+        draw_rectangle(
+            0.0,
+            height * i as f32 / bands as f32 - 1.0,
+            width,
+            height / bands as f32 + 2.0,
+            color,
+        );
+    }
+
+    let mut rng = Lcg::new(42);
+    let ui = camera.ui_scale();
+    for _ in 0..70 {
+        let x = rng.range(0.0, width);
+        let y = rng.range(0.0, height * 0.55);
+        let alpha = rng.range(0.12, 0.6);
+        let radius = rng.range(0.7, 1.8) * ui;
+        draw_circle(x, y, radius, Color::new(0.9, 0.95, 1.0, alpha));
+    }
+
+    draw_sun(camera);
+    draw_hills(camera, width, height);
+    draw_clouds(camera, width);
+}
+
+fn draw_sun(camera: &Camera) {
+    let motion = 0.04;
+    let ui = camera.ui_scale();
+    let center = vec2(
+        screen_width() * 0.5 + (980.0 - camera.center.x * motion) * camera.zoom,
+        screen_height() * 0.5 + (170.0 - camera.center.y * motion) * camera.zoom,
+    );
+
+    for i in 0..24 {
+        let t = i as f32 / 23.0;
+        let radius = (150.0 - 110.0 * t) * ui;
+        draw_circle(
+            center.x,
+            center.y,
+            radius,
+            Color::new(1.0, 0.9, 0.72, 0.015),
+        );
+    }
+    draw_circle(
+        center.x,
+        center.y,
+        38.0 * ui,
+        Color::new(1.0, 0.94, 0.82, 1.0),
+    );
+    draw_circle(
+        center.x,
+        center.y,
+        32.0 * ui,
+        Color::new(1.0, 0.97, 0.9, 1.0),
+    );
+}
+
+fn draw_hills(camera: &Camera, width: f32, height: f32) {
+    let ui = camera.ui_scale();
+    let layers = [
+        (Color::new(0.165, 0.271, 0.341, 1.0), 0.82, 34.0, 0.0, 0.15),
+        (Color::new(0.118, 0.216, 0.282, 1.0), 0.88, 46.0, 1.7, 0.1),
+        (Color::new(0.078, 0.149, 0.204, 1.0), 0.94, 58.0, 3.1, 0.06),
+    ];
+
+    for (color, base_fraction, amplitude, phase, motion) in layers {
+        let base = height * base_fraction;
+        let amplitude = amplitude * ui;
+        let mut points = Vec::with_capacity(64);
+        for i in 0..=48 {
+            let x = width * i as f32 / 48.0;
+            let world_x = (x - width * 0.5) / camera.zoom + camera.center.x * motion;
+            let y = base
+                - (world_x * 0.0042 + phase * 1.7).sin() * amplitude
+                - (world_x * 0.011 + phase * 0.8).sin() * amplitude * 0.35
+                - camera.center.y * motion * camera.zoom * 0.4;
+            points.push(vec2(x, y));
+        }
+        points.push(vec2(width, height));
+        points.push(vec2(0.0, height));
+        fill_poly(&points, color);
+    }
+}
+
+fn draw_clouds(camera: &Camera, width: f32) {
+    let mut rng = Lcg::new(12);
+    let color = Color::new(0.75, 0.86, 0.95, 0.15);
+    let motion = 0.35;
+    let ui = camera.ui_scale();
+
+    for i in 0..7 {
+        let center = vec2(
+            (-250.0 + i as f32 * 380.0 + rng.range(0.0, 120.0)) * ui
+                + camera.center.x * motion * camera.zoom,
+            (90.0 + rng.range(0.0, 170.0)) * ui + camera.center.y * 0.15 * camera.zoom,
+        );
+        let scale = rng.range(0.7, 1.4) * ui;
+        let center = vec2(
+            center.x.rem_euclid(width + 400.0 * ui) - 200.0 * ui,
+            center.y,
+        );
+
+        draw_circle(center.x, center.y, 34.0 * scale, color);
+        draw_circle(
+            center.x + 32.0 * scale,
+            center.y + 6.0 * scale,
+            26.0 * scale,
+            color,
+        );
+        draw_circle(
+            center.x - 30.0 * scale,
+            center.y + 8.0 * scale,
+            22.0 * scale,
+            color,
+        );
+        draw_circle(
+            center.x + 4.0 * scale,
+            center.y - 14.0 * scale,
+            24.0 * scale,
+            color,
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Level geometry
+
+fn draw_world(level: &Level, sim: &Sim, camera: &Camera) {
+    for entity in &level.entities {
+        match entity {
+            Entity::Platform { pos, size, .. } => {
+                fill_rect_world(
+                    camera,
+                    sky_sim::Vec2::new(pos.x, pos.y),
+                    sky_sim::Vec2::new(size.x, size.y),
+                    PLATFORM_BODY,
+                );
+                let top = size.y.min(6.0);
+                fill_rect_world(
+                    camera,
+                    sky_sim::Vec2::new(pos.x, pos.y - size.y * 0.5 + top * 0.5),
+                    sky_sim::Vec2::new(size.x, top),
+                    PLATFORM_TOP,
+                );
+            }
+            Entity::Wall { pos, size, .. } => {
+                fill_rect_world(
+                    camera,
+                    sky_sim::Vec2::new(pos.x, pos.y),
+                    sky_sim::Vec2::new(size.x, size.y),
+                    WALL_BODY,
+                );
+                let top = size.y.min(8.0);
+                fill_rect_world(
+                    camera,
+                    sky_sim::Vec2::new(pos.x, pos.y - size.y * 0.5 + top * 0.5),
+                    sky_sim::Vec2::new(size.x, top),
+                    WALL_LIGHT,
+                );
+            }
+            Entity::House {
+                pos,
+                width,
+                height,
+                wall_thickness,
+                door_height,
+                ..
+            } => draw_house(camera, *pos, *width, *height, *wall_thickness, *door_height),
+            Entity::Cave {
+                pos,
+                width,
+                height,
+                wall_thickness,
+                entrance_height,
+                ..
+            } => draw_cave(
+                camera,
+                *pos,
+                *width,
+                *height,
+                *wall_thickness,
+                *entrance_height,
+            ),
+            // Coins and spiders are dynamic, drawn from the simulation state.
+            Entity::Coin { .. } | Entity::Spider { .. } | Entity::KillZone { .. } => {}
+            Entity::Spike { pos, .. } => draw_spike(camera, *pos),
+            Entity::Goal { pos, .. } => draw_goal(camera, *pos),
+        }
+    }
+
+    draw_gameplay(sim, camera);
+}
+
+/// Coins (with bob/fade) and spiders at their simulated positions.
+fn draw_gameplay(sim: &Sim, camera: &Camera) {
+    let time = sim.elapsed() as f32;
+    let dt = sim.dt() as f32;
+
+    for coin in sim.gameplay().coins() {
+        if coin.taken {
+            if let Some(collected) = coin.collected_tick {
+                let age = sim.tick().saturating_sub(collected) as f32 * dt;
+                let fade = 0.25;
+                if age < fade {
+                    let t = age / fade;
+                    let center = sky_sim::Vec2::new(coin.pos.x, coin.pos.y - 28.0 * t);
+                    let scale = 1.0 + 0.7 * t;
+                    draw_coin_shape(camera, center, sky_sim::Vec2::new(scale, scale), 1.0 - t);
+                }
+            }
+            continue;
+        }
+
+        let phase = (coin.entity_id as f32 * 0.618_034).fract() * std::f32::consts::TAU;
+        let bob = (time * 2.6 + phase).sin() * 3.0;
+        let scale_x = 0.25 + 0.75 * (time * 2.2 + phase).cos().abs();
+        let center = sky_sim::Vec2::new(coin.pos.x, coin.pos.y + bob);
+        draw_coin_shape(camera, center, sky_sim::Vec2::new(scale_x, 1.0), 1.0);
+    }
+
+    for spider in sim.gameplay().spiders() {
+        if spider.state == SpiderState::Dead {
+            continue;
+        }
+        draw_spider(camera, spider);
+    }
+}
+
+fn draw_house(
+    camera: &Camera,
+    pos: sky_sim::Point,
+    width: f32,
+    height: f32,
+    thickness: f32,
+    door_height: f32,
+) {
+    let base = vec2(pos.x, pos.y);
+    let t = thickness;
+    let door = door_height.min(height - 40.0);
+    let top = -height;
+    let inner_left = -width * 0.5 + t;
+    let inner_right = width * 0.5 - t;
+
+    let back = Color::new(0.227, 0.165, 0.129, 1.0);
+    let wall = Color::new(0.353, 0.251, 0.188, 1.0);
+    let wall_dark = Color::new(0.263, 0.18, 0.133, 1.0);
+    let wall_light = Color::new(0.427, 0.314, 0.235, 1.0);
+    let trim = Color::new(0.541, 0.392, 0.278, 1.0);
+    let roof = Color::new(0.255, 0.165, 0.184, 1.0);
+    let roof_light = Color::new(0.341, 0.22, 0.251, 1.0);
+
+    fill_local(camera, base, inner_left, top, inner_right, 0.0, back);
+    fill_local(
+        camera,
+        base,
+        -width * 0.5 - t,
+        0.0,
+        width * 0.5 + t,
+        8.0,
+        wall_dark,
+    );
+    fill_local(camera, base, inner_left, -1.0, inner_right, 2.0, back);
+
+    let mut y = top + 24.0;
+    while y < -2.0 {
+        line_local(
+            camera,
+            base,
+            inner_left,
+            y,
+            inner_right,
+            y,
+            2.0,
+            Color::new(0.22, 0.15, 0.11, 0.8),
+        );
+        y += 26.0;
+    }
+    let mut stud = inner_left + 84.0;
+    while stud < inner_right - 8.0 {
+        line_local(
+            camera,
+            base,
+            stud,
+            top,
+            stud,
+            -6.0,
+            3.0,
+            Color::new(0.2, 0.14, 0.1, 0.55),
+        );
+        stud += 96.0;
+    }
+
+    fill_local(
+        camera,
+        base,
+        inner_left,
+        -16.0,
+        inner_right,
+        0.0,
+        Color::new(0.17, 0.124, 0.097, 1.0),
+    );
+    draw_window(camera, base, vec2(width * 0.22, top + 74.0), trim);
+    draw_picture(camera, base, vec2(-width * 0.24, top + 70.0), trim);
+
+    fill_local(
+        camera,
+        base,
+        -96.0,
+        -8.0,
+        96.0,
+        0.0,
+        Color::new(0.478, 0.231, 0.231, 1.0),
+    );
+    fill_local(
+        camera,
+        base,
+        -80.0,
+        -10.0,
+        80.0,
+        -6.0,
+        Color::new(0.561, 0.286, 0.286, 1.0),
+    );
+
+    fill_local(
+        camera,
+        base,
+        -width * 0.5,
+        top,
+        -width * 0.5 + t,
+        top + height - door,
+        wall,
+    );
+    fill_local(
+        camera,
+        base,
+        width * 0.5 - t,
+        top,
+        width * 0.5,
+        top + height - door,
+        wall,
+    );
+    fill_local(
+        camera,
+        base,
+        -width * 0.5 - t,
+        top - t,
+        width * 0.5 + t,
+        top,
+        wall,
+    );
+
+    fill_local(
+        camera,
+        base,
+        inner_left - 2.0,
+        top,
+        inner_left,
+        top + height - door,
+        wall_light,
+    );
+    fill_local(
+        camera,
+        base,
+        inner_right,
+        top,
+        inner_right + 2.0,
+        top + height - door,
+        wall_light,
+    );
+    fill_local(
+        camera,
+        base,
+        -width * 0.5 - t,
+        top - 2.0,
+        width * 0.5 + t,
+        top,
+        wall_light,
+    );
+
+    fill_local(
+        camera,
+        base,
+        -width * 0.5,
+        -door - 10.0,
+        -width * 0.5 + t,
+        -door,
+        trim,
+    );
+    fill_local(
+        camera,
+        base,
+        width * 0.5 - t,
+        -door - 10.0,
+        width * 0.5,
+        -door,
+        trim,
+    );
+    fill_local(camera, base, inner_left - 4.0, -door, inner_left, 0.0, trim);
+    fill_local(
+        camera,
+        base,
+        inner_right,
+        -door,
+        inner_right + 4.0,
+        0.0,
+        trim,
+    );
+
+    let half = width * 0.5 + t + 16.0;
+    let roof_base = top - t;
+    let peak = roof_base - 74.0;
+    fill_poly_local(
+        camera,
+        base,
+        &[(-half, roof_base), (0.0, peak), (half, roof_base)],
+        roof,
+    );
+    line_local(camera, base, -half, roof_base, 0.0, peak, 3.0, roof_light);
+    line_local(camera, base, half, roof_base, 0.0, peak, 3.0, roof_light);
+    fill_local(
+        camera,
+        base,
+        -half,
+        roof_base - 3.0,
+        half,
+        roof_base + 4.0,
+        wall_dark,
+    );
+    fill_local(
+        camera,
+        base,
+        width * 0.26,
+        peak + 14.0,
+        width * 0.26 + 34.0,
+        peak + 74.0,
+        wall_dark,
+    );
+    fill_local(
+        camera,
+        base,
+        width * 0.26 - 4.0,
+        peak + 10.0,
+        width * 0.26 + 38.0,
+        peak + 20.0,
+        wall,
+    );
+
+    let lantern = vec2(0.0, -height + 70.0);
+    line_local(
+        camera,
+        base,
+        0.0,
+        -height,
+        lantern.x,
+        lantern.y - 14.0,
+        2.0,
+        Color::new(0.35, 0.3, 0.25, 1.0),
+    );
+    fill_local(
+        camera,
+        base,
+        lantern.x - 8.0,
+        lantern.y - 12.0,
+        lantern.x + 8.0,
+        lantern.y + 10.0,
+        Color::new(0.165, 0.129, 0.106, 1.0),
+    );
+    fill_local(
+        camera,
+        base,
+        lantern.x - 6.0,
+        lantern.y - 10.0,
+        lantern.x + 6.0,
+        lantern.y + 6.0,
+        Color::new(1.0, 0.78, 0.42, 0.9),
+    );
+    fill_poly_local(
+        camera,
+        base,
+        &[
+            (lantern.x - 10.0, lantern.y - 12.0),
+            (lantern.x, lantern.y - 18.0),
+            (lantern.x + 10.0, lantern.y - 12.0),
+        ],
+        Color::new(0.227, 0.176, 0.141, 1.0),
+    );
+}
+
+fn draw_cave(
+    camera: &Camera,
+    pos: sky_sim::Point,
+    width: f32,
+    height: f32,
+    thickness: f32,
+    entrance_height: f32,
+) {
+    let base = vec2(pos.x, pos.y);
+    let t = thickness;
+    let entrance = entrance_height.min(height - 50.0);
+    let top = -height;
+    let inner_left = -width * 0.5 + t;
+    let inner_right = width * 0.5 - t;
+
+    let rock = Color::new(0.169, 0.153, 0.137, 1.0);
+    let rock_dark = Color::new(0.11, 0.098, 0.09, 1.0);
+    let rock_light = Color::new(0.231, 0.212, 0.188, 1.0);
+    let back = Color::new(0.09, 0.078, 0.075, 1.0);
+    let line = Color::new(0.13, 0.11, 0.1, 0.9);
+    let crystal = Color::new(0.498, 0.91, 1.0, 1.0);
+
+    fill_local(camera, base, inner_left, top, inner_right, 0.0, back);
+    fill_local(camera, base, -width * 0.5, 0.0, width * 0.5, 8.0, rock_dark);
+    fill_local(camera, base, inner_left, -1.0, inner_right, 2.0, rock);
+
+    let mut strata_y = top + 24.0;
+    while strata_y < -2.0 {
+        let mut x = inner_left;
+        while x < inner_right {
+            let next = (x + 18.0).min(inner_right);
+            let y0 = strata_y + (x * 0.05 + strata_y * 0.7).sin() * 3.5;
+            let y1 = strata_y + (next * 0.05 + strata_y * 0.7).sin() * 3.5;
+            line_local(camera, base, x, y0, next, y1, 2.0, line);
+            x = next;
+        }
+        strata_y += 26.0;
+    }
+
+    fill_local(
+        camera,
+        base,
+        -width * 0.5,
+        top,
+        -width * 0.5 + t,
+        top + height - entrance,
+        rock,
+    );
+    fill_local(
+        camera,
+        base,
+        width * 0.5 - t,
+        top,
+        width * 0.5,
+        top + height - entrance,
+        rock,
+    );
+    fill_local(camera, base, -width * 0.5, top - t, width * 0.5, top, rock);
+
+    let dome_left = -width * 0.5 - 30.0;
+    let dome_right = width * 0.5 + 30.0;
+    let mut dome = Vec::with_capacity(21);
+    dome.push((dome_left, top + 2.0));
+    for i in 0..=18 {
+        let ratio = i as f32 / 18.0;
+        let x = dome_left + (dome_right - dome_left) * ratio;
+        let hump = (ratio * std::f32::consts::PI).sin() * 52.0;
+        let wobble = (i as f32 * 2.3).sin() * 6.0;
+        dome.push((x, top - 4.0 - hump + wobble));
+    }
+    dome.push((dome_right, top + 2.0));
+    fill_poly_local(camera, base, &dome, Color::new(0.155, 0.141, 0.126, 1.0));
+
+    line_local(
+        camera,
+        base,
+        -width * 0.16,
+        top - 36.0,
+        -width * 0.05,
+        top - 12.0,
+        2.0,
+        rock_dark,
+    );
+    line_local(
+        camera,
+        base,
+        width * 0.2,
+        top - 40.0,
+        width * 0.1,
+        top - 16.0,
+        2.0,
+        rock_dark,
+    );
+
+    for i in 0..4 {
+        let y = -entrance + 14.0 + i as f32 * 24.0;
+        fill_poly_local(
+            camera,
+            base,
+            &[
+                (inner_left, y),
+                (inner_left - 9.0, y + 12.0),
+                (inner_left, y + 24.0),
+            ],
+            rock_dark,
+        );
+        fill_poly_local(
+            camera,
+            base,
+            &[
+                (inner_right, y),
+                (inner_right + 9.0, y + 12.0),
+                (inner_right, y + 24.0),
+            ],
+            rock_dark,
+        );
+    }
+    line_local(
+        camera,
+        base,
+        inner_left,
+        -entrance,
+        inner_right,
+        -entrance,
+        4.0,
+        rock_dark,
+    );
+
+    let span = inner_right - inner_left - 60.0;
+    for i in 0..7 {
+        let x = inner_left + 30.0 + span * i as f32 / 6.0;
+        let length = 14.0 + (i as f32 * 11.0) % 26.0;
+        fill_poly_local(
+            camera,
+            base,
+            &[
+                (x - 7.0, top + 2.0),
+                (x, top + length),
+                (x + 7.0, top + 2.0),
+            ],
+            Color::new(0.162, 0.148, 0.131, 1.0),
+        );
+    }
+    for i in 0..2 {
+        let x = inner_left + 22.0 + i as f32 * 26.0;
+        fill_poly_local(
+            camera,
+            base,
+            &[(x - 8.0, 0.0), (x, -22.0 - i as f32 * 8.0), (x + 8.0, 0.0)],
+            Color::new(0.185, 0.169, 0.15, 1.0),
+        );
+    }
+
+    fill_local(
+        camera,
+        base,
+        inner_left - 2.0,
+        top,
+        inner_left,
+        top + height - entrance,
+        rock_light,
+    );
+    fill_local(
+        camera,
+        base,
+        inner_right,
+        top,
+        inner_right + 2.0,
+        top + height - entrance,
+        rock_light,
+    );
+
+    let crystal_origin = vec2(width * 0.18, 0.0);
+    draw_crystal(camera, base, crystal_origin, crystal);
+}
+
+fn draw_crystal(camera: &Camera, base: Vec2, origin: Vec2, color: Color) {
+    let center = base + origin - vec2(0.0, 14.0);
+    for i in 0..4 {
+        let t = i as f32 / 3.0;
+        draw_circle(
+            camera.world_to_screen(center).x,
+            camera.world_to_screen(center).y,
+            (34.0 - 6.0 * t) * camera.zoom,
+            Color::new(color.r, color.g, color.b, 0.035),
+        );
+    }
+
+    fill_poly_local(
+        camera,
+        base,
+        &[
+            (origin.x - 12.0, origin.y),
+            (origin.x - 5.0, origin.y - 26.0),
+            (origin.x, origin.y),
+        ],
+        Color::new(color.r * 0.85, color.g * 0.85, color.b * 0.85, 1.0),
+    );
+    fill_poly_local(
+        camera,
+        base,
+        &[
+            (origin.x - 2.0, origin.y),
+            (origin.x + 7.0, origin.y - 36.0),
+            (origin.x + 13.0, origin.y),
+        ],
+        color,
+    );
+    fill_poly_local(
+        camera,
+        base,
+        &[
+            (origin.x + 10.0, origin.y),
+            (origin.x + 16.0, origin.y - 20.0),
+            (origin.x + 21.0, origin.y),
+        ],
+        Color::new(color.r * 0.75, color.g * 0.75, color.b * 0.75, 1.0),
+    );
+}
+
+fn draw_window(camera: &Camera, base: Vec2, center: Vec2, trim: Color) {
+    fill_local(
+        camera,
+        base,
+        center.x - 46.0,
+        center.y - 42.0,
+        center.x + 46.0,
+        center.y + 42.0,
+        trim,
+    );
+    fill_local(
+        camera,
+        base,
+        center.x - 42.0,
+        center.y - 38.0,
+        center.x + 42.0,
+        center.y + 38.0,
+        Color::new(0.063, 0.106, 0.188, 1.0),
+    );
+    fill_local(
+        camera,
+        base,
+        center.x - 38.0,
+        center.y - 34.0,
+        center.x + 38.0,
+        center.y + 34.0,
+        Color::new(0.106, 0.173, 0.29, 1.0),
+    );
+
+    for offset in [
+        vec2(-24.0, -18.0),
+        vec2(12.0, -24.0),
+        vec2(28.0, -6.0),
+        vec2(-8.0, 8.0),
+        vec2(20.0, 20.0),
+    ] {
+        draw_circle_world(
+            camera,
+            base + center + offset,
+            1.8,
+            Color::new(0.9, 0.95, 1.0, 0.8),
+        );
+    }
+    line_local(
+        camera,
+        base,
+        center.x,
+        center.y - 38.0,
+        center.x,
+        center.y + 38.0,
+        4.0,
+        trim,
+    );
+    line_local(
+        camera,
+        base,
+        center.x - 42.0,
+        center.y,
+        center.x + 42.0,
+        center.y,
+        4.0,
+        trim,
+    );
+}
+
+fn draw_picture(camera: &Camera, base: Vec2, center: Vec2, trim: Color) {
+    fill_local(
+        camera,
+        base,
+        center.x - 30.0,
+        center.y - 24.0,
+        center.x + 30.0,
+        center.y + 24.0,
+        trim,
+    );
+    fill_local(
+        camera,
+        base,
+        center.x - 26.0,
+        center.y - 20.0,
+        center.x + 26.0,
+        center.y + 20.0,
+        Color::new(0.169, 0.231, 0.247, 1.0),
+    );
+    fill_poly_local(
+        camera,
+        base,
+        &[
+            (center.x - 23.0, center.y + 17.0),
+            (center.x - 6.0, center.y - 8.0),
+            (center.x + 23.0, center.y + 17.0),
+        ],
+        Color::new(0.247, 0.373, 0.341, 1.0),
+    );
+    draw_circle_world(
+        camera,
+        base + center + vec2(10.0, -5.0),
+        5.0,
+        Color::new(0.843, 0.639, 0.357, 1.0),
+    );
+}
+
+fn draw_coin_shape(camera: &Camera, center: sky_sim::Vec2, scale: sky_sim::Vec2, alpha: f32) {
+    fill_rect_world(
+        camera,
+        center,
+        sky_sim::Vec2::new(16.0 * scale.x, 16.0 * scale.y),
+        with_alpha(COIN_BODY, COIN_BODY.a * alpha),
+    );
+    fill_rect_world(
+        camera,
+        center,
+        sky_sim::Vec2::new(8.0 * scale.x, 8.0 * scale.y),
+        with_alpha(COIN_SHINE, COIN_SHINE.a * alpha),
+    );
+}
+
+fn draw_spike(camera: &Camera, pos: sky_sim::Point) {
+    let base = vec2(pos.x, pos.y);
+    let width = 48.0;
+    let height = 18.0;
+    let step = width / 3.0;
+    let base_y = height * 0.45;
+    let tip_y = -height * 0.55;
+
+    fill_rect_world(
+        camera,
+        sky_sim::Vec2::new(base.x, base.y + base_y - 2.0),
+        sky_sim::Vec2::new(width, 4.0),
+        Color::new(
+            SPIKE_COLOR.r * 0.55,
+            SPIKE_COLOR.g * 0.55,
+            SPIKE_COLOR.b * 0.55,
+            1.0,
+        ),
+    );
+    for i in 0..3 {
+        let x0 = -width * 0.5 + i as f32 * step;
+        fill_poly_local(
+            camera,
+            base,
+            &[
+                (x0 + 1.0, base_y),
+                (x0 + step * 0.5, tip_y),
+                (x0 + step - 1.0, base_y),
+            ],
+            SPIKE_COLOR,
+        );
+    }
+}
+
+fn draw_goal(camera: &Camera, pos: sky_sim::Point) {
+    let base = vec2(pos.x, pos.y);
+    fill_rect_world(
+        camera,
+        sky_sim::Vec2::new(base.x, base.y - 56.0),
+        sky_sim::Vec2::new(4.0, 112.0),
+        GOAL_POLE,
+    );
+    fill_poly_local(
+        camera,
+        base,
+        &[(2.0, -110.0), (60.0, -94.0), (2.0, -78.0)],
+        GOAL_FLAG,
+    );
+    fill_rect_world(
+        camera,
+        sky_sim::Vec2::new(base.x, base.y - 4.0),
+        sky_sim::Vec2::new(32.0, 8.0),
+        Color::new(0.051, 0.125, 0.188, 1.0),
+    );
+}
+
+fn draw_spider(camera: &Camera, spider: &sky_sim::Spider) {
+    let body = vec2(spider.pos.x, spider.pos.y);
+    // The silk stays anchored to the ceiling even after the spider drops.
+    line_world(
+        camera,
+        vec2(spider.silk_anchor.x, spider.silk_anchor.y),
+        body - vec2(0.0, 11.2),
+        1.2,
+        Color::new(0.78, 0.84, 0.95, 0.5),
+    );
+
+    for side in [-1.0_f32, 1.0] {
+        for i in 0..4 {
+            let lift = i as f32 * 1.5;
+            let hip = body + vec2(side * 4.0, 2.0 + lift);
+            let knee = body + vec2(side * (13.0 + i as f32 * 1.5), -2.0 + i as f32 * 4.0);
+            let foot = body + vec2(side * (20.0 + i as f32 * 2.0), 12.0 - i as f32 * 2.5);
+            line_world(camera, hip, knee, 2.0, Color::new(0.141, 0.11, 0.157, 1.0));
+            line_world(camera, knee, foot, 2.0, Color::new(0.141, 0.11, 0.157, 1.0));
+        }
+    }
+
+    draw_circle_world(camera, body + vec2(0.0, -2.0), 10.0, SPIDER_BODY);
+    draw_circle_world(
+        camera,
+        body + vec2(0.0, 6.0),
+        7.0,
+        Color::new(0.2, 0.16, 0.22, 1.0),
+    );
+    draw_circle_world(
+        camera,
+        body + vec2(-3.0, 9.0),
+        3.2,
+        Color::new(SPIDER_EYE.r, SPIDER_EYE.g, SPIDER_EYE.b, 0.18),
+    );
+    draw_circle_world(
+        camera,
+        body + vec2(3.0, 9.0),
+        3.2,
+        Color::new(SPIDER_EYE.r, SPIDER_EYE.g, SPIDER_EYE.b, 0.18),
+    );
+    draw_circle_world(camera, body + vec2(-3.0, 9.0), 1.6, SPIDER_EYE);
+    draw_circle_world(camera, body + vec2(3.0, 9.0), 1.6, SPIDER_EYE);
+}
+
+// ---------------------------------------------------------------------------
+// Self halo
+
+/// Radial glow approximated with concentric additive discs. Godot uses a
+/// `GradientTexture2D`; stacking discs gives the same soft falloff without a
+/// texture asset.
+fn draw_radial_light(
+    camera: &Camera,
+    center: Vec2,
+    radius: f32,
+    color: Color,
+    rings: usize,
+    additive: bool,
+) {
+    let screen = camera.world_to_screen(center);
+    let radius = radius * camera.zoom;
+    let boost = if additive { 1.0 } else { 2.4 };
+    let ring_alpha = (color.a * boost / rings as f32).max(0.003);
+
+    for i in (1..=rings).rev() {
+        let t = i as f32 / rings as f32;
+        draw_circle(
+            screen.x,
+            screen.y,
+            radius * t,
+            Color::new(color.r, color.g, color.b, ring_alpha),
+        );
+    }
+}
+
+fn draw_self_halo(sim: &Sim, camera: &Camera, lighting: &Lighting) {
+    let player = sim.player();
+    if !player.alive {
+        return;
+    }
+
+    lighting.begin_additive();
+    draw_radial_light(
+        camera,
+        vec2(player.pos.x, player.pos.y),
+        SELF_RADIUS * 1.3,
+        with_alpha(TORCH_COLOR, 0.22),
+        8,
+        lighting.additive_active(),
+    );
+    lighting.end_additive();
+}
+
+fn with_alpha(color: Color, alpha: f32) -> Color {
+    Color::new(color.r, color.g, color.b, alpha)
+}
+
+// ---------------------------------------------------------------------------
+// Vision, memory and player
+
+fn draw_vision(sim: &Sim, camera: &Camera) {
+    let player = sim.player();
+    if !player.alive {
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), FOG);
+        return;
+    }
+
+    let origin = camera.world_to_screen(vec2(player.pos.x, player.pos.y));
+    let wedges = build_wedges(
+        sim.vision_distances(),
+        player.facing,
+        HALF_ANGLE,
+        VISION_EDGE_SOFTNESS,
+        VISION_STEPS,
+    );
+    let outer = camera.visible_radius() + 512.0;
+    let soft = 6.0;
+
+    for wedge in wedges {
+        let dir0 = direction(wedge.a0);
+        let dir1 = direction(wedge.a1);
+        let p0 = origin + dir0 * wedge.wall0 * camera.zoom;
+        let p1 = origin + dir1 * wedge.wall1 * camera.zoom;
+
+        if wedge.inner_alpha > 0.001 {
+            draw_triangle(
+                origin,
+                p0,
+                p1,
+                Color::new(FOG.r, FOG.g, FOG.b, wedge.inner_alpha),
+            );
+        }
+
+        // Radial softness: the shadow starts a few pixels behind the wall, so
+        // the surface the ray hit stays visible (shader: smoothstep(wall,
+        // wall + 6, dist)).
+        const SOFT_BANDS: usize = 3;
+        let mut previous0 = p0;
+        let mut previous1 = p1;
+        for band in 0..SOFT_BANDS {
+            let t = (band + 1) as f32 / SOFT_BANDS as f32;
+            let next0 = origin + dir0 * (wedge.wall0 + soft * t) * camera.zoom;
+            let next1 = origin + dir1 * (wedge.wall1 + soft * t) * camera.zoom;
+            let color = Color::new(FOG.r, FOG.g, FOG.b, t);
+            draw_triangle(previous0, next0, next1, color);
+            draw_triangle(previous0, next1, previous1, color);
+            previous0 = next0;
+            previous1 = next1;
+        }
+
+        let q0 = origin + dir0 * outer * camera.zoom;
+        let q1 = origin + dir1 * outer * camera.zoom;
+        let dark = FOG;
+        draw_triangle(previous0, q0, q1, dark);
+        draw_triangle(previous0, q1, previous1, dark);
+    }
+}
+
+fn draw_memory(sim: &Sim, camera: &Camera) {
+    for entry in sim.fog_memory().entries() {
+        if !entry.present || !entry.seen || entry.visible {
+            continue;
+        }
+
+        let color = match entry.kind {
+            "platform" | "wall" | "house" | "cave" => Color::new(0.55, 0.62, 0.72, 0.16),
+            "coin" => Color::new(1.0, 0.792, 0.322, 0.22),
+            "spike" => Color::new(1.0, 0.365, 0.451, 0.22),
+            "goal" => Color::new(0.859, 0.914, 0.961, 0.22),
+            "spider" => Color::new(0.8, 0.45, 0.55, 0.22),
+            _ => Color::new(0.7, 0.75, 0.85, 0.18),
+        };
+        let center = camera.world_to_screen(vec2(entry.bounds.center().x, entry.bounds.center().y));
+        let size = entry.bounds.size() * camera.zoom;
+        draw_rectangle(
+            center.x - size.x * 0.5,
+            center.y - size.y * 0.5,
+            size.x,
+            size.y,
+            color,
+        );
+        draw_rectangle_lines(
+            center.x - size.x * 0.5,
+            center.y - size.y * 0.5,
+            size.x,
+            size.y,
+            1.0,
+            Color::new(color.r, color.g, color.b, color.a * 1.6),
+        );
+    }
+}
+
+fn draw_seen_grid(sim: &Sim, camera: &Camera) {
+    let cell = sim.fog_memory().seen_cell_size();
+    let size = cell * camera.zoom;
+    if size < 1.5 {
+        return;
+    }
+    let (view_min, view_max) = camera.visible_world();
+
+    for center in sim.fog_memory().seen_cell_centers() {
+        if center.x < view_min.x
+            || center.x > view_max.x
+            || center.y < view_min.y
+            || center.y > view_max.y
+        {
+            continue;
+        }
+        let p = camera.world_to_screen(vec2(center.x, center.y));
+        draw_rectangle(
+            p.x - size * 0.5,
+            p.y - size * 0.5,
+            size,
+            size,
+            Color::new(0.45, 0.75, 1.0, 0.12),
+        );
+    }
+}
+
+fn draw_player(sim: &Sim, camera: &Camera) {
+    let player = sim.player();
+    if !player.alive {
+        return;
+    }
+
+    let base = vec2(player.pos.x, player.pos.y);
+    let flip = if player.facing.cos() >= 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+
+    let torch_glow = base + vec2(13.0 * flip, -2.0);
+    for i in 0..5 {
+        let t = i as f32 / 4.0;
+        draw_circle(
+            camera.world_to_screen(torch_glow).x,
+            camera.world_to_screen(torch_glow).y,
+            (26.0 - 4.0 * t) * camera.zoom,
+            Color::new(1.0, 0.55, 0.18, 0.028),
+        );
+    }
+
+    fill_local(camera, base, -11.0, -15.0, 11.0, 15.0, PLAYER_BODY);
+    fill_local(camera, base, -9.0, -9.0, 9.0, -1.0, PLAYER_VISOR);
+    fill_local(camera, base, -6.0, -7.0, -2.0, -3.0, PLAYER_BODY);
+    fill_local(camera, base, 2.0, -7.0, 6.0, -3.0, PLAYER_BODY);
+    fill_local(camera, base, -11.0, 7.0, 11.0, 12.0, PLAYER_SCARF);
+    fill_local(
+        camera,
+        base,
+        -18.0 * flip,
+        7.0,
+        -9.0 * flip,
+        11.0,
+        PLAYER_SCARF_DARK,
+    );
+
+    let torch = base + vec2(13.0 * flip, -2.0);
+    fill_rect_world(
+        camera,
+        sky_sim::Vec2::new(torch.x, torch.y + 5.0),
+        sky_sim::Vec2::new(3.0, 14.0),
+        Color::new(0.361, 0.239, 0.145, 1.0),
+    );
+    fill_poly_world(
+        camera,
+        &[
+            torch + vec2(-6.0, 2.0),
+            torch + vec2(-2.0, -8.0),
+            torch + vec2(0.0, -17.0),
+            torch + vec2(2.0, -8.0),
+            torch + vec2(6.0, 2.0),
+            torch + vec2(0.0, -1.0),
+        ],
+        Color::new(1.0, 0.58, 0.22, 1.0),
+    );
+    fill_poly_world(
+        camera,
+        &[
+            torch + vec2(-3.0, 1.0),
+            torch + vec2(0.0, -10.0),
+            torch + vec2(3.0, 1.0),
+        ],
+        Color::new(1.0, 0.933, 0.6, 1.0),
+    );
+}
+
+fn draw_weapons(sim: &Sim, camera: &Camera) {
+    let zoom = camera.zoom;
+    let laser_color = Color::new(0.56, 0.965, 1.0, 1.0);
+
+    for laser in sim.gameplay().lasers() {
+        let alpha = laser.alpha();
+        if alpha <= 0.0 {
+            continue;
+        }
+        let start = camera.world_to_screen(vec2(laser.origin.x, laser.origin.y));
+        let end_world = laser.origin + laser.direction * laser.length;
+        let end = camera.world_to_screen(vec2(end_world.x, end_world.y));
+
+        draw_line(
+            start.x,
+            start.y,
+            end.x,
+            end.y,
+            24.0 * zoom,
+            with_alpha(laser_color, 0.22 * alpha),
+        );
+        draw_line(
+            start.x,
+            start.y,
+            end.x,
+            end.y,
+            8.0 * zoom,
+            with_alpha(laser_color, 0.55 * alpha),
+        );
+        draw_line(
+            start.x,
+            start.y,
+            end.x,
+            end.y,
+            2.5 * zoom,
+            Color::new(1.0, 1.0, 1.0, alpha),
+        );
+        draw_circle(
+            start.x,
+            start.y,
+            5.0 * zoom * alpha,
+            with_alpha(laser_color, 0.9 * alpha),
+        );
+        draw_circle(
+            end.x,
+            end.y,
+            10.0 * zoom * alpha,
+            with_alpha(laser_color, 0.7 * alpha),
+        );
+        draw_circle(
+            end.x,
+            end.y,
+            4.0 * zoom * alpha,
+            Color::new(1.0, 1.0, 1.0, 0.9 * alpha),
+        );
+    }
+
+    for fireball in sim.gameplay().fireballs() {
+        let pos = camera.world_to_screen(vec2(fireball.pos.x, fireball.pos.y));
+        if fireball.exploded {
+            let fade = fireball.explosion_fade();
+            let radius = FIREBALL_EXPLOSION_RADIUS * (1.0 - fade * 0.55) * zoom;
+            draw_circle(
+                pos.x,
+                pos.y,
+                radius,
+                Color::new(1.0, 0.541, 0.239, 0.22 * fade),
+            );
+            draw_circle(
+                pos.x,
+                pos.y,
+                radius * 0.55,
+                Color::new(1.0, 0.86, 0.5, 0.4 * fade),
+            );
+            draw_circle(
+                pos.x,
+                pos.y,
+                radius * 0.24,
+                Color::new(1.0, 0.98, 0.9, 0.85 * fade),
+            );
+        } else {
+            let tail_world = fireball.pos - fireball.direction * 30.0;
+            let tail = camera.world_to_screen(vec2(tail_world.x, tail_world.y));
+            draw_line(
+                tail.x,
+                tail.y,
+                pos.x,
+                pos.y,
+                22.0 * zoom,
+                Color::new(1.0, 0.541, 0.239, 0.14),
+            );
+            draw_line(
+                tail.x,
+                tail.y,
+                pos.x,
+                pos.y,
+                12.0 * zoom,
+                Color::new(1.0, 0.6, 0.2, 0.3),
+            );
+            let pulse = 1.0 + 0.08 * (fireball.time * 26.0).sin();
+            draw_circle(
+                pos.x,
+                pos.y,
+                10.0 * pulse * zoom,
+                Color::new(1.0, 0.541, 0.239, 0.35),
+            );
+            draw_circle(
+                pos.x,
+                pos.y,
+                6.5 * pulse * zoom,
+                Color::new(1.0, 0.72, 0.28, 0.9),
+            );
+            draw_circle(
+                pos.x,
+                pos.y,
+                3.4 * pulse * zoom,
+                Color::new(1.0, 0.96, 0.78, 1.0),
+            );
+        }
+    }
+}
+
+fn draw_hud(sim: &Sim, camera: &Camera, flags: &SceneFlags) {
+    let player = sim.player();
+    let stats = sim.memory_stats();
+    let ui = camera.ui_scale();
+    let x = 14.0 * ui;
+    let mut y = 26.0 * ui;
+    let line = 20.0 * ui;
+
+    draw_text(
+        format!("sky-view · {} · tick {}", sim.level_meta().name, sim.tick()),
+        x,
+        y,
+        20.0 * ui,
+        UI_TEXT,
+    );
+    y += line;
+    draw_text(
+        format!(
+            "player {:.1},{:.1}  vel {:.1},{:.1}  {}",
+            player.pos.x,
+            player.pos.y,
+            player.velocity.x,
+            player.velocity.y,
+            if player.grounded { "grounded" } else { "air" }
+        ),
+        x,
+        y,
+        18.0 * ui,
+        UI_TEXT,
+    );
+    y += line;
+    draw_text(
+        format!(
+            "memory entries {} visible {} remembered {} seen cells {}",
+            stats.entries, stats.visible, stats.remembered, stats.seen_cells
+        ),
+        x,
+        y,
+        18.0 * ui,
+        UI_TEXT,
+    );
+    y += line;
+    let gameplay = sim.gameplay();
+    let state = if gameplay.goal_reached {
+        "won"
+    } else if !player.alive {
+        "dead"
+    } else {
+        "alive"
+    };
+    draw_text(
+        format!(
+            "coins {}/{}  deaths {}  spiders {}  weapon {}  state {}",
+            gameplay.coins_taken,
+            gameplay.coins_total,
+            gameplay.deaths,
+            gameplay.spiders_alive(),
+            weapon_label(gameplay.active_weapon()),
+            state
+        ),
+        x,
+        y,
+        18.0 * ui,
+        UI_TEXT,
+    );
+    y += line;
+    draw_text(
+        format!(
+            "zoom {:.2}  vision {}  memory {}  grid {}   F/M/G toggle",
+            camera.zoom / ui,
+            on_off(flags.vision),
+            on_off(flags.memory),
+            on_off(flags.seen_grid)
+        ),
+        x,
+        y,
+        18.0 * ui,
+        UI_DIM,
+    );
+
+    let help =
+        "A/D move · Space jump · mouse aim · E/LMB shoot · 1/2 weapon · R restart · Esc menu";
+    draw_text(help, x, screen_height() - 16.0 * ui, 18.0 * ui, UI_DIM);
+}
+
+fn weapon_label(weapon: sky_sim::Weapon) -> &'static str {
+    match weapon {
+        sky_sim::Weapon::None => "none",
+        sky_sim::Weapon::Laser => "laser",
+        sky_sim::Weapon::Fireball => "fireball",
+    }
+}
+
+fn on_off(value: bool) -> &'static str {
+    if value {
+        "on"
+    } else {
+        "off"
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Small drawing helpers
+
+fn fill_rect_world(camera: &Camera, center: sky_sim::Vec2, size: sky_sim::Vec2, color: Color) {
+    let half = size * 0.5;
+    let min = camera.world_to_screen(vec2(center.x - half.x, center.y - half.y));
+    let max = camera.world_to_screen(vec2(center.x + half.x, center.y + half.y));
+    draw_rectangle(
+        min.x,
+        min.y,
+        (max.x - min.x).max(1.0),
+        (max.y - min.y).max(1.0),
+        color,
+    );
+}
+
+/// Fill a rectangle in coordinates local to `base` (both in world space).
+fn fill_local(
+    camera: &Camera,
+    base: Vec2,
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    color: Color,
+) {
+    let (left, right) = (left.min(right), left.max(right));
+    let (top, bottom) = (top.min(bottom), top.max(bottom));
+    let min = camera.world_to_screen(base + vec2(left, top));
+    let max = camera.world_to_screen(base + vec2(right, bottom));
+    draw_rectangle(
+        min.x,
+        min.y,
+        (max.x - min.x).max(1.0),
+        (max.y - min.y).max(1.0),
+        color,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn line_local(
+    camera: &Camera,
+    base: Vec2,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    thickness: f32,
+    color: Color,
+) {
+    line_world(
+        camera,
+        base + vec2(x0, y0),
+        base + vec2(x1, y1),
+        thickness,
+        color,
+    );
+}
+
+fn line_world(camera: &Camera, a: Vec2, b: Vec2, thickness: f32, color: Color) {
+    let pa = camera.world_to_screen(a);
+    let pb = camera.world_to_screen(b);
+    draw_line(
+        pa.x,
+        pa.y,
+        pb.x,
+        pb.y,
+        (thickness * camera.zoom).max(1.0),
+        color,
+    );
+}
+
+fn draw_circle_world(camera: &Camera, center: Vec2, radius: f32, color: Color) {
+    let p = camera.world_to_screen(center);
+    draw_circle(p.x, p.y, radius * camera.zoom, color);
+}
+
+fn fill_poly_local(camera: &Camera, base: Vec2, points: &[(f32, f32)], color: Color) {
+    let points: Vec<Vec2> = points
+        .iter()
+        .map(|&(x, y)| camera.world_to_screen(base + vec2(x, y)))
+        .collect();
+    fill_poly(&points, color);
+}
+
+fn fill_poly_world(camera: &Camera, points: &[Vec2], color: Color) {
+    let points: Vec<Vec2> = points.iter().map(|&p| camera.world_to_screen(p)).collect();
+    fill_poly(&points, color);
+}
+
+fn fill_poly(points: &[Vec2], color: Color) {
+    if points.len() < 3 {
+        return;
+    }
+    for i in 1..points.len() - 1 {
+        draw_triangle(points[0], points[i], points[i + 1], color);
+    }
+}
+
+fn lerp_color(a: Color, b: Color, t: f32) -> Color {
+    Color::new(
+        a.r + (b.r - a.r) * t,
+        a.g + (b.g - a.g) * t,
+        a.b + (b.b - a.b) * t,
+        a.a + (b.a - a.a) * t,
+    )
+}
+
+/// Small deterministic LCG so the sky decoration is stable between runs.
+struct Lcg(u64);
+
+impl Lcg {
+    fn new(seed: u64) -> Self {
+        Self(seed.wrapping_mul(6364136223846793005).wrapping_add(1))
+    }
+
+    fn next(&mut self) -> u32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (self.0 >> 33) as u32
+    }
+
+    fn range(&mut self, min: f32, max: f32) -> f32 {
+        let unit = self.next() as f32 / u32::MAX as f32;
+        min + (max - min) * unit
+    }
+}
