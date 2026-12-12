@@ -24,6 +24,7 @@ enum Player {
 
 #[derive(Debug, Clone, Copy)]
 struct Prev {
+    tick: u64,
     coins: usize,
     deaths: usize,
     goal: bool,
@@ -37,6 +38,7 @@ impl Prev {
     fn from_sim(sim: &Sim) -> Self {
         let gameplay = sim.gameplay();
         Self {
+            tick: sim.tick(),
             coins: gameplay.coins_taken,
             deaths: gameplay.deaths,
             goal: gameplay.goal_reached,
@@ -57,6 +59,7 @@ pub struct Sfx {
     explosion: Arc<[u8]>,
     hurt: Arc<[u8]>,
     win: Arc<[u8]>,
+    drip_samples: Arc<[f32]>,
     prev: Prev,
 }
 
@@ -75,6 +78,7 @@ impl Sfx {
             explosion: wav(&explosion_samples()).into(),
             hurt: wav(&hurt_samples()).into(),
             win: wav(&win_samples()).into(),
+            drip_samples: drip_samples().into(),
             prev: Prev::from_sim(sim),
         }
     }
@@ -98,6 +102,8 @@ impl Sfx {
             self.play(sound);
             std::thread::sleep(std::time::Duration::from_millis(400));
         }
+        eprintln!("sfx: drip");
+        self.play_samples(&self.drip_samples, 1.0);
     }
 
     /// Emit sounds for events that happened since the previous call.
@@ -127,13 +133,37 @@ impl Sfx {
             self.play(&self.jump);
         }
 
+        let player_pos = sky_sim::Vec2::new(player.pos.x, player.pos.y);
+        for drip in sim.drips().landed_between(self.prev.tick, sim.tick()) {
+            let gain = drip_gain(player_pos.distance(drip.landing_pos()), drip.radius);
+            if gain > 0.0 {
+                self.play_samples(&self.drip_samples, gain);
+            }
+        }
+
         self.prev = Prev::from_sim(sim);
+    }
+
+    fn play_samples(&self, samples: &[f32], gain: f32) {
+        let Some(player) = self.player else {
+            return;
+        };
+        let scaled: Vec<f32> = samples
+            .iter()
+            .map(|sample| (sample * gain).clamp(-1.0, 1.0))
+            .collect();
+        let bytes: Arc<[u8]> = wav(&scaled).into();
+        self.play_bytes(player, &bytes);
     }
 
     fn play(&self, data: &Arc<[u8]>) {
         let Some(player) = self.player else {
             return;
         };
+        self.play_bytes(player, data);
+    }
+
+    fn play_bytes(&self, player: Player, data: &Arc<[u8]>) {
         let data = Arc::clone(data);
         std::thread::spawn(move || {
             let mut command = match player {
@@ -163,6 +193,16 @@ impl Sfx {
             let _ = child.wait();
         });
     }
+}
+
+/// Distance attenuation for a drip. Full volume at the source, silent at the
+/// radius. Squaring the linear falloff makes the change feel less abrupt.
+pub fn drip_gain(distance: f32, radius: f32) -> f32 {
+    if radius <= 0.0 || distance >= radius {
+        return 0.0;
+    }
+    let t = (1.0 - distance / radius).clamp(0.0, 1.0);
+    t * t
 }
 
 fn explosions(gameplay: &sky_sim::Gameplay) -> usize {
@@ -300,6 +340,13 @@ fn win_samples() -> Vec<f32> {
     ])
 }
 
+fn drip_samples() -> Vec<f32> {
+    concat(&[
+        sweep(0.05, 1800.0, 1200.0, 0.25, Wave::Sine),
+        sweep(0.12, 420.0, 180.0, 0.18, Wave::Sine),
+    ])
+}
+
 /// Encode mono f32 samples as a 16-bit PCM WAV file.
 fn wav(samples: &[f32]) -> Vec<u8> {
     let data_len = samples.len() * 2;
@@ -339,6 +386,27 @@ mod tests {
         assert_eq!(bytes.len(), 44 + 3 * 2);
         let riff_size = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
         assert_eq!(riff_size as usize, bytes.len() - 8);
+    }
+
+    #[test]
+    fn drip_sound_is_audible_next_to_the_drip() {
+        assert!(drip_gain(0.0, 300.0) > 0.9);
+        assert!(drip_gain(150.0, 300.0) > 0.2);
+    }
+
+    #[test]
+    fn drip_sound_is_silent_far_from_the_drip() {
+        assert_eq!(drip_gain(300.0, 300.0), 0.0);
+        assert_eq!(drip_gain(400.0, 300.0), 0.0);
+    }
+
+    #[test]
+    fn drip_sound_gets_quieter_with_distance() {
+        let near = drip_gain(50.0, 300.0);
+        let middle = drip_gain(150.0, 300.0);
+        let far = drip_gain(250.0, 300.0);
+        assert!(near > middle, "{near} should be louder than {middle}");
+        assert!(middle > far, "{middle} should be louder than {far}");
     }
 
     #[test]

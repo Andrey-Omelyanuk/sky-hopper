@@ -81,7 +81,11 @@ const TORCH_RANGE: f32 = 520.0;
 const SELF_RADIUS: f32 = TORCH_RANGE * 0.06;
 const TORCH_ENERGY: f32 = 1.5;
 const TORCH_RGB: Vec3 = Vec3::new(1.0, 0.78, 0.52);
-const AMBIENT: Vec3 = Vec3::new(0.14, 0.17, 0.23);
+/// Weak cold moonlight outside the cave.
+const AMBIENT: Vec3 = Vec3::new(0.10, 0.14, 0.22);
+/// Moonlight does not reach the underground cave; the torch and crystals are
+/// the only lights there.
+const CAVE_AMBIENT: Vec3 = Vec3::ZERO;
 const LANTERN_RGB: Vec3 = Vec3::new(1.0, 0.74, 0.42);
 const CRYSTAL_RGB: Vec3 = Vec3::new(0.498, 0.91, 1.0);
 /// Angular resolution of the point-light shadow fans.
@@ -237,7 +241,7 @@ impl Lighting {
                 let v = (y as f32 + 0.5) / height as f32;
                 let world = camera.screen_to_world(vec2(u * viewport.x, v * viewport.y));
 
-                let mut light = AMBIENT;
+                let mut light = Self::ambient_at(level, world);
                 if let Some(torch) = &torch {
                     light += torch_light(torch, world);
                 }
@@ -254,6 +258,25 @@ impl Lighting {
         }
 
         self.light_map.update(&self.image);
+    }
+
+    fn ambient_at(level: &Level, world: Vec2) -> Vec3 {
+        for entity in &level.entities {
+            let Entity::CaveTunnel {
+                pos, width, height, ..
+            } = entity
+            else {
+                continue;
+            };
+            let left = pos.x - width * 0.5;
+            let right = pos.x + width * 0.5;
+            let top = pos.y - height;
+            let bottom = pos.y;
+            if world.x >= left && world.x <= right && world.y >= top && world.y <= bottom {
+                return CAVE_AMBIENT;
+            }
+        }
+        AMBIENT
     }
 
     fn collect_point_lights(&mut self, level: &Level, sim: &Sim) {
@@ -443,6 +466,34 @@ mod tests {
         assert!((circle_distance_at(&distances, -std::f32::consts::PI) - 10.0).abs() < 1e-3);
         assert!((circle_distance_at(&distances, std::f32::consts::PI) - 10.0).abs() < 1e-3);
         assert!((circle_distance_at(&distances, std::f32::consts::FRAC_PI_2) - 40.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn moonlight_is_cold_and_weak() {
+        let ambient = AMBIENT;
+        assert!(
+            ambient.z > ambient.x,
+            "moonlight should be cool: {ambient:?}"
+        );
+        assert!(
+            ambient.length() < 0.4,
+            "moonlight should be weak: {ambient:?}"
+        );
+    }
+
+    #[test]
+    fn moonlight_does_not_light_the_cave() {
+        let level = Level::from_path(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../levels/level1.json"
+        ))
+        .expect("level1.json should load");
+
+        assert_eq!(
+            Lighting::ambient_at(&level, vec2(1200.0, 800.0)),
+            CAVE_AMBIENT
+        );
+        assert_eq!(Lighting::ambient_at(&level, vec2(1200.0, 600.0)), AMBIENT);
     }
 
     #[test]

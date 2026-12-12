@@ -152,6 +152,19 @@ mod tests {
     }
 
     #[test]
+    fn moonlight_does_not_reveal_anything_outside_the_vision_cone() {
+        let wedges = build_wedges(&[100.0; 128], 0.0, HALF, 0.45, 256);
+        let back = wedges
+            .iter()
+            .find(|w| {
+                let mid = wrap_angle((w.a0 + w.a1) * 0.5);
+                (mid.abs() - std::f32::consts::PI).abs() < 0.02
+            })
+            .expect("back wedge");
+        assert!(back.inner_alpha > 0.99);
+    }
+
+    #[test]
     fn cone_edges_fade_to_dark() {
         assert!(edge_visibility(0.0, HALF, 0.45) > 0.99);
         assert!(edge_visibility(HALF, HALF, 0.45) < 0.01);

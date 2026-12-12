@@ -12,7 +12,7 @@ use sky_sim::{Level, Sim, SpiderState, FIREBALL_EXPLOSION_RADIUS};
 
 use crate::camera::Camera;
 use crate::lighting::Lighting;
-use crate::overlay::{build_wedges, direction};
+use crate::overlay::{build_wedges, direction, wrap_angle};
 
 const FOG: Color = Color::new(0.01, 0.015, 0.03, 1.0);
 const UI_TEXT: Color = Color::new(0.85, 0.92, 1.0, 0.85);
@@ -74,10 +74,19 @@ pub fn draw_frame(
     draw_world(level, sim, camera);
     lighting.end_world();
 
+    // Drips are presentation-only water; draw them unshaded so they stay
+    // visible in the dark cave. The FOV overlay still hides them outside the
+    // vision cone.
+    draw_drips(sim, camera);
+
     if flags.vision {
         draw_vision(sim, camera);
         draw_self_halo(sim, camera, lighting);
     }
+    // The moon is a sky object: draw it after the screen-space FOV mask so a
+    // low platform's 2D ray shadow does not hide it. The cone check inside
+    // `draw_moon` still keeps it hidden outside the vision cone.
+    draw_moon(level, camera, sim);
     if flags.memory {
         draw_memory(sim, camera);
     }
@@ -274,19 +283,81 @@ fn draw_sky(camera: &Camera) {
         draw_circle(x, y, radius, Color::new(0.9, 0.95, 1.0, alpha));
     }
 
-    draw_sun(camera);
     draw_hills(camera, width, height);
     draw_clouds(camera, width);
 }
 
-fn draw_sun(camera: &Camera) {
+fn moon_center(camera: &Camera) -> Vec2 {
+    // The old sun used a world-anchored 980 px offset; with the clamped
+    // platformer camera that put it off-screen for most of level 1. Keep a
+    // gentle parallax, but anchor the moon to the screen so it is actually
+    // visible in the night sky.
     let motion = 0.04;
-    let ui = camera.ui_scale();
-    let center = vec2(
-        screen_width() * 0.5 + (980.0 - camera.center.x * motion) * camera.zoom,
-        screen_height() * 0.5 + (170.0 - camera.center.y * motion) * camera.zoom,
-    );
+    vec2(
+        screen_width() * 0.76 - camera.center.x * motion * camera.zoom,
+        screen_height() * 0.20 - camera.center.y * motion * camera.zoom,
+    )
+}
 
+/// Pale, cool core of the moon. The old parallax disc was a warm sun; the
+/// night scene now uses a clearly cold moon instead.
+fn moon_color() -> Color {
+    Color::new(0.80, 0.88, 1.0, 1.0)
+}
+
+fn moon_core_color() -> Color {
+    Color::new(0.93, 0.97, 1.0, 1.0)
+}
+
+/// Whether a screen-space target (the moon) falls inside the player's vision
+/// cone. The FOV overlay uses the same screen-space geometry, so the moon is
+/// hidden outside the cone along with the rest of the sky.
+fn point_in_cone(player_screen: Vec2, target_screen: Vec2, facing: f32, half_angle: f32) -> bool {
+    let delta = target_screen - player_screen;
+    if delta.length_squared() < 1e-6 {
+        return true;
+    }
+    let angle = delta.y.atan2(delta.x);
+    wrap_angle(angle - facing).abs() <= half_angle
+}
+
+fn in_cave(level: &Level, pos: Vec2) -> bool {
+    for entity in &level.entities {
+        let Entity::CaveTunnel {
+            pos: tunnel,
+            width,
+            height,
+            ..
+        } = entity
+        else {
+            continue;
+        };
+        let left = tunnel.x - width * 0.5;
+        let right = tunnel.x + width * 0.5;
+        let top = tunnel.y - height;
+        if pos.x >= left && pos.x <= right && pos.y >= top && pos.y <= tunnel.y {
+            return true;
+        }
+    }
+    false
+}
+
+fn draw_moon(level: &Level, camera: &Camera, sim: &Sim) {
+    let player = sim.player();
+    if !player.alive {
+        return;
+    }
+    if in_cave(level, vec2(player.pos.x, player.pos.y)) {
+        return;
+    }
+
+    let center = moon_center(camera);
+    let player_screen = camera.world_to_screen(vec2(player.pos.x, player.pos.y));
+    if !point_in_cone(player_screen, center, player.facing, HALF_ANGLE) {
+        return;
+    }
+
+    let ui = camera.ui_scale();
     for i in 0..24 {
         let t = i as f32 / 23.0;
         let radius = (150.0 - 110.0 * t) * ui;
@@ -294,21 +365,11 @@ fn draw_sun(camera: &Camera) {
             center.x,
             center.y,
             radius,
-            Color::new(1.0, 0.9, 0.72, 0.015),
+            Color::new(0.55, 0.7, 1.0, 0.015),
         );
     }
-    draw_circle(
-        center.x,
-        center.y,
-        38.0 * ui,
-        Color::new(1.0, 0.94, 0.82, 1.0),
-    );
-    draw_circle(
-        center.x,
-        center.y,
-        32.0 * ui,
-        Color::new(1.0, 0.97, 0.9, 1.0),
-    );
+    draw_circle(center.x, center.y, 36.0 * ui, moon_color());
+    draw_circle(center.x, center.y, 30.0 * ui, moon_core_color());
 }
 
 fn draw_hills(camera: &Camera, width: f32, height: f32) {
@@ -382,6 +443,17 @@ fn draw_clouds(camera: &Camera, width: f32) {
 // Level geometry
 
 fn draw_world(level: &Level, sim: &Sim, camera: &Camera) {
+    // Cave backdrops are behind every solid, so they do not depend on JSON
+    // entity order.
+    for entity in &level.entities {
+        if let Entity::CaveTunnel {
+            pos, width, height, ..
+        } = entity
+        {
+            draw_cave_tunnel(camera, *pos, *width, *height);
+        }
+    }
+
     for entity in &level.entities {
         match entity {
             Entity::Platform { pos, size, .. } => {
@@ -437,8 +509,12 @@ fn draw_world(level: &Level, sim: &Sim, camera: &Camera) {
                 *wall_thickness,
                 *entrance_height,
             ),
-            // Coins and spiders are dynamic, drawn from the simulation state.
-            Entity::Coin { .. } | Entity::Spider { .. } | Entity::KillZone { .. } => {}
+            // Coins, spiders and drips are dynamic, drawn from simulation state.
+            Entity::Coin { .. }
+            | Entity::Spider { .. }
+            | Entity::CaveTunnel { .. }
+            | Entity::Drip { .. }
+            | Entity::KillZone { .. } => {}
             Entity::Spike { pos, .. } => draw_spike(camera, *pos),
             Entity::Goal { pos, .. } => draw_goal(camera, *pos),
         }
@@ -479,6 +555,55 @@ fn draw_gameplay(sim: &Sim, camera: &Camera) {
             continue;
         }
         draw_spider(camera, spider);
+    }
+}
+
+fn draw_drips(sim: &Sim, camera: &Camera) {
+    let zoom = camera.zoom;
+
+    for drip in sim.drips().all() {
+        let source = vec2(drip.pos.x, drip.pos.y);
+        let landing = vec2(source.x, source.y + drip.fall);
+        let drop = vec2(source.x, source.y + drip.progress() * drip.fall);
+
+        let source_screen = camera.world_to_screen(source);
+        draw_circle(
+            source_screen.x,
+            source_screen.y,
+            (1.5 * zoom).max(1.0),
+            Color::new(0.55, 0.78, 1.0, 0.45),
+        );
+
+        let drop_screen = camera.world_to_screen(drop);
+        let radius = (2.6 * zoom).max(1.0);
+        draw_circle(
+            drop_screen.x,
+            drop_screen.y,
+            radius * 2.4,
+            Color::new(0.45, 0.72, 1.0, 0.16),
+        );
+        draw_circle(
+            drop_screen.x,
+            drop_screen.y,
+            radius,
+            Color::new(0.68, 0.9, 1.0, 0.95),
+        );
+
+        if let Some(landed) = drip.landed_tick {
+            let age = sim.tick().saturating_sub(landed) as f32 * sim.dt() as f32;
+            let life = 0.45;
+            if age < life {
+                let t = age / life;
+                let landing_screen = camera.world_to_screen(landing);
+                draw_circle_lines(
+                    landing_screen.x,
+                    landing_screen.y,
+                    (4.0 + 18.0 * t) * zoom,
+                    (1.5 * zoom).max(1.0),
+                    Color::new(0.55, 0.8, 1.0, 0.5 * (1.0 - t)),
+                );
+            }
+        }
     }
 }
 
@@ -740,6 +865,55 @@ fn draw_house(
         ],
         Color::new(0.227, 0.176, 0.141, 1.0),
     );
+}
+
+/// Underground cave chamber. The solid floor, walls and stairs are separate
+/// platforms; this only paints the rock backdrop and the wet floor.
+fn draw_cave_tunnel(camera: &Camera, pos: sky_sim::Point, width: f32, height: f32) {
+    let base = vec2(pos.x, pos.y);
+    let top = -height;
+    let left = -width * 0.5;
+    let right = width * 0.5;
+
+    let rock = Color::new(0.075, 0.068, 0.064, 1.0);
+    let rock_dark = Color::new(0.045, 0.04, 0.038, 1.0);
+    let rock_light = Color::new(0.13, 0.115, 0.105, 1.0);
+    let wet = Color::new(0.13, 0.16, 0.19, 1.0);
+
+    fill_local(camera, base, left, top, right, 0.0, rock);
+
+    let mut y = top + 18.0;
+    while y < -6.0 {
+        let mut x = left;
+        while x < right {
+            let next = (x + 28.0).min(right);
+            let wave0 = (x * 0.045 + y * 0.7).sin() * 4.0;
+            let wave1 = (next * 0.045 + y * 0.7).sin() * 4.0;
+            line_local(camera, base, x, y + wave0, next, y + wave1, 1.5, rock_dark);
+            x = next;
+        }
+        y += 24.0;
+    }
+
+    fill_local(camera, base, left, top, right, top + 8.0, rock_dark);
+    fill_local(camera, base, left, -6.0, right, 0.0, rock_light);
+    fill_local(camera, base, left, -4.0, right, 0.0, wet);
+
+    for i in 0..9 {
+        let ratio = (i as f32 + 0.5) / 9.0;
+        let x = left + width * ratio;
+        let length = 8.0 + (i as f32 * 7.0) % 18.0;
+        fill_poly_local(
+            camera,
+            base,
+            &[
+                (x - 6.0, top + 2.0),
+                (x, top + length),
+                (x + 6.0, top + 2.0),
+            ],
+            rock_dark,
+        );
+    }
 }
 
 fn draw_cave(
@@ -1773,5 +1947,42 @@ impl Lcg {
     fn range(&mut self, min: f32, max: f32) -> f32 {
         let unit = self.next() as f32 / u32::MAX as f32;
         min + (max - min) * unit
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_moon_in_the_sky_is_cold_not_a_warm_sun() {
+        let color = moon_color();
+        assert!(color.b > color.r, "moon should be cool: {color:?}");
+        assert!(color.b >= color.g, "moon blue should dominate: {color:?}");
+        assert!(color.r < 0.9, "moon should not be a warm white: {color:?}");
+    }
+
+    #[test]
+    fn the_moon_is_not_visible_from_inside_the_cave() {
+        let level = Level::from_path(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../levels/level1.json"
+        ))
+        .expect("level1.json should load");
+
+        assert!(in_cave(&level, vec2(1200.0, 825.0)));
+        assert!(!in_cave(&level, vec2(120.0, 600.0)));
+    }
+
+    #[test]
+    fn the_moon_is_visible_only_inside_the_vision_cone() {
+        let player = vec2(100.0, 100.0);
+        let front = player + vec2(200.0, 0.0);
+        let back = player + vec2(-200.0, 0.0);
+        let above = player + vec2(0.0, -200.0);
+
+        assert!(point_in_cone(player, front, 0.0, HALF_ANGLE));
+        assert!(!point_in_cone(player, back, 0.0, HALF_ANGLE));
+        assert!(!point_in_cone(player, above, 0.0, HALF_ANGLE));
     }
 }

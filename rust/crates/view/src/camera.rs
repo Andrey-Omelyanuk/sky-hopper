@@ -1,7 +1,8 @@
 //! World/screen transform and the platformer camera clamp.
 //!
-//! The numbers mirror `scenes/player.tscn`: `Camera2D` zoom 1.1, offset
-//! `(0, -50)`, and limits `left=0, top=-300, right=3800, bottom=720`.
+//! The numbers start from `scenes/player.tscn`: `Camera2D` zoom 1.1, offset
+//! `(0, -50)`, and limits `left=0, top=-300, right=3800`. The Rust camera
+//! reaches lower than Godot's current scene so the underground cave is visible.
 
 use macroquad::prelude::{vec2, Vec2};
 
@@ -18,7 +19,7 @@ pub struct Limits {
 impl Limits {
     pub const GODOT_LEVEL1: Self = Self {
         min: Vec2::new(0.0, -300.0),
-        max: Vec2::new(3800.0, 720.0),
+        max: Vec2::new(3800.0, 1000.0),
     };
 }
 
@@ -120,12 +121,12 @@ mod tests {
         assert!((min.x - 0.0).abs() < 0.01, "min={min:?}");
         assert!((min.y - (-300.0)).abs() < 0.01, "min={min:?}");
         assert!(max.x <= 3800.0, "max={max:?}");
-        assert!(max.y <= 720.0, "max={max:?}");
+        assert!(max.y <= 1000.0, "max={max:?}");
 
         camera.snap_to(vec2(5000.0, 5000.0));
         let (min, max) = camera.visible_world();
         assert!((max.x - 3800.0).abs() < 0.01, "max={max:?}");
-        assert!((max.y - 720.0).abs() < 0.01, "max={max:?}");
+        assert!((max.y - 1000.0).abs() < 0.01, "max={max:?}");
         assert!(min.x >= 0.0, "min={min:?}");
         assert!(min.y >= -300.0, "min={min:?}");
     }
