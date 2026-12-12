@@ -5,7 +5,9 @@
 //! headless and benchmarked.
 
 use bevy_ecs::prelude::*;
+use glam::Vec2;
 
+use crate::drips::Drips;
 use crate::fog::{FogMemory, MemoryStats};
 use crate::gameplay::Gameplay;
 use crate::input::InputFrame;
@@ -64,6 +66,9 @@ struct FogRes(FogMemory);
 #[derive(Resource)]
 struct GameplayRes(Gameplay);
 
+#[derive(Resource)]
+struct DripsRes(Drips);
+
 #[derive(Resource, Default)]
 struct ScratchRes(Vec<u32>);
 
@@ -103,6 +108,12 @@ fn gameplay_tick(
         &world.0,
         &mut fog.0,
     );
+}
+
+fn drips_tick(clock: Res<SimClock>, mut drips: ResMut<DripsRes>) {
+    // The clock is advanced after the systems, so use the post-step tick to
+    // keep `landed_tick` comparable with `Sim::tick()` and audio events.
+    drips.0.tick(clock.dt as f32, clock.tick + 1);
 }
 
 fn vision_tick(player: Res<PlayerRes>, world: Res<StaticWorldRes>, mut vision: ResMut<VisionRes>) {
@@ -157,6 +168,7 @@ impl Sim {
         world.insert_resource(VisionRes(Vision::new()));
         world.insert_resource(FogRes(FogMemory::from_level(level)));
         world.insert_resource(GameplayRes(Gameplay::from_level(level)));
+        world.insert_resource(DripsRes(Drips::from_level(level)));
         world.insert_resource(InputRes(InputFrame::default()));
         world.insert_resource(ScratchRes::default());
 
@@ -165,6 +177,7 @@ impl Sim {
             (
                 player_tick,
                 gameplay_tick,
+                drips_tick,
                 vision_tick,
                 fog_tick,
                 advance_clock,
@@ -240,6 +253,21 @@ impl Sim {
 
     pub fn gameplay(&self) -> &Gameplay {
         &self.world.resource::<GameplayRes>().0
+    }
+
+    pub fn drips(&self) -> &Drips {
+        &self.world.resource::<DripsRes>().0
+    }
+
+    /// Test/debug helper: place the player in a specific spot without a replay.
+    pub fn set_player_position(&mut self, pos: Vec2) {
+        let mut player = self.world.resource_mut::<PlayerRes>();
+        player.0.pos = pos;
+        player.0.velocity = Vec2::ZERO;
+        player.0.grounded = false;
+        player.0.alive = true;
+        player.0.coyote = 0.0;
+        player.0.jump_buffer = 0.0;
     }
 
     pub fn set_memory_present(&mut self, id: u64, present: bool) {

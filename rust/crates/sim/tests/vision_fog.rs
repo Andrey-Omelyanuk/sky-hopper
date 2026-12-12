@@ -122,7 +122,7 @@ fn fog_remembers_blocking_objects_and_erases_disabled_coins() {
 #[test]
 fn synthetic_objects_join_the_memory_grid() {
     let base = level();
-    let base_entries = base.entity_count() - 1; // KillZone has no memory entry
+    let base_entries = sky_sim::FogMemory::from_level(&base).entries().len();
 
     let synth = with_synthetic(
         &base,

@@ -132,7 +132,9 @@ impl MemoryEntry {
                 let bounds = Rect::from_center_size(center, Vec2::splat(28.0));
                 ("spider", center, bounds, vec![center], false, true, false)
             }
-            Entity::KillZone { .. } => return None,
+            Entity::CaveTunnel { .. } | Entity::Drip { .. } | Entity::KillZone { .. } => {
+                return None
+            }
         };
 
         Some(Self {

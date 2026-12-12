@@ -61,6 +61,8 @@ impl StaticWorld {
                 | Entity::Spike { .. }
                 | Entity::Spider { .. }
                 | Entity::Goal { .. }
+                | Entity::CaveTunnel { .. }
+                | Entity::Drip { .. }
                 | Entity::KillZone { .. } => {}
             }
         }

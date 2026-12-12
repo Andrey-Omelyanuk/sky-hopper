@@ -188,6 +188,27 @@ pub enum Entity {
         #[serde(default = "default_cave_entrance")]
         entrance_height: f32,
     },
+    /// Render-only marker for an underground cave chamber. The solids are
+    /// separate platforms; this entity only tells the renderer where to draw
+    /// the rock backdrop and where moonlight must not reach.
+    CaveTunnel {
+        name: String,
+        pos: Point,
+        width: f32,
+        height: f32,
+    },
+    /// A periodic water drip. `pos` is the ceiling source and `fall` is the
+    /// distance to the landing point below it.
+    Drip {
+        name: String,
+        pos: Point,
+        #[serde(default = "default_drip_fall")]
+        fall: f32,
+        #[serde(default = "default_drip_period")]
+        period: f32,
+        #[serde(default = "default_drip_radius")]
+        radius: f32,
+    },
     Wall {
         name: String,
         pos: Point,
@@ -210,6 +231,8 @@ impl Entity {
             | Entity::Goal { name, .. }
             | Entity::House { name, .. }
             | Entity::Cave { name, .. }
+            | Entity::CaveTunnel { name, .. }
+            | Entity::Drip { name, .. }
             | Entity::Wall { name, .. }
             | Entity::KillZone { name, .. } => name,
         }
@@ -224,6 +247,8 @@ impl Entity {
             | Entity::Goal { pos, .. }
             | Entity::House { pos, .. }
             | Entity::Cave { pos, .. }
+            | Entity::CaveTunnel { pos, .. }
+            | Entity::Drip { pos, .. }
             | Entity::Wall { pos, .. }
             | Entity::KillZone { pos, .. } => *pos,
         }
@@ -299,4 +324,16 @@ fn default_cave_wall() -> f32 {
 
 fn default_cave_entrance() -> f32 {
     160.0
+}
+
+fn default_drip_fall() -> f32 {
+    150.0
+}
+
+fn default_drip_period() -> f32 {
+    2.4
+}
+
+fn default_drip_radius() -> f32 {
+    300.0
 }

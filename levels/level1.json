@@ -6,7 +6,7 @@
       "min": { "x": -40.0, "y": -1000.0 },
       "max": { "x": 3810.0, "y": 1050.0 }
     },
-    "kill_plane_y": 750.0,
+    "kill_plane_y": 1000.0,
     "gravity": 1500.0
   },
   "player_spawn": { "x": 120.0, "y": 600.0 },
@@ -59,6 +59,25 @@
     { "kind": "wall", "name": "LeftWall", "pos": { "x": -40.0, "y": 300.0 }, "size": { "x": 60.0, "y": 900.0 } },
     { "kind": "wall", "name": "RightWall", "pos": { "x": 3810.0, "y": 300.0 }, "size": { "x": 60.0, "y": 900.0 } },
 
-    { "kind": "kill_zone", "name": "KillZone", "pos": { "x": 1700.0, "y": 900.0 }, "size": { "x": 4700.0, "y": 300.0 } }
+    { "kind": "kill_zone", "name": "KillZone", "pos": { "x": 1700.0, "y": 1150.0 }, "size": { "x": 4700.0, "y": 300.0 } },
+
+    { "kind": "platform", "name": "CaveFloor", "pos": { "x": 1200.0, "y": 860.0 }, "size": { "x": 880.0, "y": 40.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "CaveWallLeft", "pos": { "x": 750.0, "y": 774.0 }, "size": { "x": 20.0, "y": 180.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "CaveWallRight", "pos": { "x": 1650.0, "y": 774.0 }, "size": { "x": 20.0, "y": 180.0 }, "casts_shadow": true },
+
+    { "kind": "platform", "name": "Pit1Step1", "pos": { "x": 790.0, "y": 805.0 }, "size": { "x": 60.0, "y": 12.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Pit1Step2", "pos": { "x": 780.0, "y": 764.0 }, "size": { "x": 40.0, "y": 12.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Pit1Step3", "pos": { "x": 775.0, "y": 723.0 }, "size": { "x": 30.0, "y": 12.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Pit1Step4", "pos": { "x": 770.0, "y": 682.0 }, "size": { "x": 20.0, "y": 12.0 }, "casts_shadow": true },
+
+    { "kind": "platform", "name": "Pit2Step1", "pos": { "x": 1610.0, "y": 805.0 }, "size": { "x": 60.0, "y": 12.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Pit2Step2", "pos": { "x": 1620.0, "y": 764.0 }, "size": { "x": 40.0, "y": 12.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Pit2Step3", "pos": { "x": 1625.0, "y": 723.0 }, "size": { "x": 30.0, "y": 12.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Pit2Step4", "pos": { "x": 1630.0, "y": 682.0 }, "size": { "x": 20.0, "y": 12.0 }, "casts_shadow": true },
+
+    { "kind": "cave_tunnel", "name": "PitCave", "pos": { "x": 1200.0, "y": 840.0 }, "width": 880.0, "height": 152.0 },
+    { "kind": "drip", "name": "Drip1", "pos": { "x": 960.0, "y": 690.0 }, "fall": 150.0, "period": 2.4, "radius": 300.0 },
+    { "kind": "drip", "name": "Drip2", "pos": { "x": 1200.0, "y": 690.0 }, "fall": 150.0, "period": 3.1, "radius": 300.0 },
+    { "kind": "drip", "name": "Drip3", "pos": { "x": 1400.0, "y": 690.0 }, "fall": 150.0, "period": 2.7, "radius": 300.0 }
   ]
 }

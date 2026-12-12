@@ -4,6 +4,7 @@
 //! Rendering and input live outside this crate so the simulation can be
 //! replayed and benchmarked without a window.
 
+pub mod drips;
 pub mod fog;
 pub mod gameplay;
 pub mod geometry;
@@ -18,6 +19,7 @@ pub mod trace;
 pub mod vision;
 pub mod world;
 
+pub use drips::{Drip, Drips};
 pub use fog::{FogMemory, MemoryStats};
 pub use gameplay::{
     CoinState, Fireball, Gameplay, LaserBeam, Spider, SpiderState, FIREBALL_EXPLOSION_DURATION,
