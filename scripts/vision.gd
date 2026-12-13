@@ -7,7 +7,7 @@ extends Node2D
 ## при запуске — внешние ассеты не нужны.
 
 @export var range_px := 520.0
-@export var half_angle_deg := 36.0
+@export var half_angle_deg := 60.0
 @export var edge_softness := 0.45
 @export var near_glow := 0.45
 @export var energy := 1.6
