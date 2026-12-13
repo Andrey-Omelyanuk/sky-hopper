@@ -1,4 +1,4 @@
-[gd_scene load_steps=26 format=3]
+[gd_scene load_steps=30 format=3]
 
 [ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
 [ext_resource type="Script" path="res://scripts/sky.gd" id="2_sky"]
@@ -16,6 +16,10 @@
 [ext_resource type="Script" path="res://scripts/fog_memory.gd" id="14_fog_memory"]
 [ext_resource type="Shader" path="res://resources/memory_mask.gdshader" id="15_memory_shader"]
 [ext_resource type="PackedScene" path="res://scenes/spider.tscn" id="16_spider"]
+[ext_resource type="PackedScene" path="res://scenes/pit_cave.tscn" id="17_pit_cave"]
+[ext_resource type="PackedScene" path="res://scenes/rock_platform.tscn" id="18_rock_platform"]
+[ext_resource type="PackedScene" path="res://scenes/drip.tscn" id="19_drip"]
+[ext_resource type="Script" path="res://scripts/moon_light.gd" id="20_moon_light"]
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_kill"]
 size = Vector2(4700, 300)
@@ -110,10 +114,10 @@ script = ExtResource("2_sky")
 [node name="Backdrop" type="ParallaxBackground" parent="."]
 layer = -10
 
-[node name="SunLayer" type="ParallaxLayer" parent="Backdrop"]
+[node name="MoonLayer" type="ParallaxLayer" parent="Backdrop"]
 motion_scale = Vector2(0.04, 0.04)
 
-[node name="Sun" type="Node2D" parent="Backdrop/SunLayer"]
+[node name="Moon" type="Node2D" parent="Backdrop/MoonLayer"]
 script = ExtResource("3_decor")
 kind = 2
 
@@ -144,6 +148,13 @@ shadow_enabled = true
 shadow_color = Color(0.01, 0.02, 0.06, 0.65)
 shadow_filter = 2
 shadow_filter_smooth = 3.0
+script = ExtResource("20_moon_light")
+surface_energy = 0.08
+
+[node name="PitCave" parent="World" instance=ExtResource("17_pit_cave")]
+position = Vector2(1200, 840)
+width = 880.0
+height = 152.0
 
 [node name="Ground1" parent="World" instance=ExtResource("4_platform")]
 position = Vector2(380, 664)
@@ -218,6 +229,71 @@ size = Vector2(40, 40)
 position = Vector2(2320, 620)
 size = Vector2(40, 40)
 
+[node name="CaveFloor" parent="World" instance=ExtResource("18_rock_platform")]
+position = Vector2(1200, 860)
+size = Vector2(880, 40)
+
+[node name="CaveWallLeft" parent="World" instance=ExtResource("18_rock_platform")]
+position = Vector2(750, 774)
+size = Vector2(20, 180)
+
+[node name="CaveWallRight" parent="World" instance=ExtResource("18_rock_platform")]
+position = Vector2(1650, 774)
+size = Vector2(20, 180)
+
+[node name="Pit1Step1" parent="World" instance=ExtResource("18_rock_platform")]
+position = Vector2(790, 805)
+size = Vector2(60, 12)
+
+[node name="Pit1Step2" parent="World" instance=ExtResource("18_rock_platform")]
+position = Vector2(780, 764)
+size = Vector2(40, 12)
+
+[node name="Pit1Step3" parent="World" instance=ExtResource("18_rock_platform")]
+position = Vector2(775, 723)
+size = Vector2(30, 12)
+
+[node name="Pit1Step4" parent="World" instance=ExtResource("18_rock_platform")]
+position = Vector2(770, 682)
+size = Vector2(20, 12)
+
+[node name="Pit2Step1" parent="World" instance=ExtResource("18_rock_platform")]
+position = Vector2(1610, 805)
+size = Vector2(60, 12)
+
+[node name="Pit2Step2" parent="World" instance=ExtResource("18_rock_platform")]
+position = Vector2(1620, 764)
+size = Vector2(40, 12)
+
+[node name="Pit2Step3" parent="World" instance=ExtResource("18_rock_platform")]
+position = Vector2(1625, 723)
+size = Vector2(30, 12)
+
+[node name="Pit2Step4" parent="World" instance=ExtResource("18_rock_platform")]
+position = Vector2(1630, 682)
+size = Vector2(20, 12)
+
+[node name="Drip1" parent="World" instance=ExtResource("19_drip")]
+position = Vector2(960, 690)
+fall = 150.0
+period = 2.4
+radius = 300.0
+phase_offset = 0.0
+
+[node name="Drip2" parent="World" instance=ExtResource("19_drip")]
+position = Vector2(1200, 690)
+fall = 150.0
+period = 3.1
+radius = 300.0
+phase_offset = 0.37
+
+[node name="Drip3" parent="World" instance=ExtResource("19_drip")]
+position = Vector2(1400, 690)
+fall = 150.0
+period = 2.7
+radius = 300.0
+phase_offset = 0.74
+
 [node name="Coin1" parent="World" instance=ExtResource("5_coin")]
 position = Vector2(250, 605)
 
@@ -273,7 +349,7 @@ position = Vector2(2200, 632)
 position = Vector2(3735, 640)
 
 [node name="KillZone" type="Area2D" parent="World"]
-position = Vector2(1700, 900)
+position = Vector2(1700, 1150)
 collision_layer = 0
 collision_mask = 2
 monitorable = false

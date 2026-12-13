@@ -219,4 +219,4 @@ zoom = Vector2(1.1, 1.1)
 limit_left = 0
 limit_top = -300
 limit_right = 3800
-limit_bottom = 720
+limit_bottom = 1050
