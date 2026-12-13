@@ -494,7 +494,21 @@ fn wrap_angle(mut angle: f32) -> f32 {
 fn cone_aabb(origin: Vec2, facing: f32, half_angle: f32, range: f32) -> Rect {
     let mut min = origin;
     let mut max = origin;
-    for angle in [facing - half_angle, facing, facing + half_angle] {
+    // A wide cone can contain the cardinal directions, where the AABB reaches
+    // farther than at either edge (the Godot memory layer samples them too).
+    let cardinals = [
+        0.0,
+        std::f32::consts::FRAC_PI_2,
+        std::f32::consts::PI,
+        3.0 * std::f32::consts::FRAC_PI_2,
+    ];
+    let edges = [facing - half_angle, facing, facing + half_angle];
+    let angles = edges.into_iter().chain(
+        cardinals
+            .into_iter()
+            .filter(|cardinal| wrap_angle(*cardinal - facing).abs() <= half_angle),
+    );
+    for angle in angles {
         let point = origin + Vec2::new(angle.cos(), angle.sin()) * range;
         min = min.min(point);
         max = max.max(point);
@@ -652,4 +666,19 @@ impl SeenGrid {
 
 fn point(p: crate::level::Point) -> Vec2 {
     Vec2::new(p.x, p.y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cone_aabb_includes_cardinals_inside_a_wide_cone() {
+        // Facing 30 degrees with a 150-degree cone, the 0- and 90-degree
+        // cardinals are inside the cone and reach farther than either edge.
+        let half_angle = 75.0_f32.to_radians();
+        let area = cone_aabb(Vec2::ZERO, 30.0_f32.to_radians(), half_angle, 100.0);
+        assert!((area.max.x - 100.0).abs() < 0.01, "max x = {}", area.max.x);
+        assert!((area.max.y - 100.0).abs() < 0.01, "max y = {}", area.max.y);
+    }
 }

@@ -110,9 +110,9 @@ uniform float light_energy[4];
 
 #define PI 3.141592653589793
 #define TAU 6.283185307179586
-#define HALF_ANGLE 0.6283185
+#define HALF_ANGLE __HALF_ANGLE__
 #define EDGE_SOFTNESS 0.45
-#define VISION_RANGE 4096.0
+#define VISION_RANGE __VISION_RANGE__
 #define RAYS 256.0
 #define POINT_RAYS 512.0
 #define LIGHT_DATA_WIDTH 2304.0
@@ -238,7 +238,7 @@ uniform float edge_softness;
 
 #define PI 3.141592653589793
 #define TAU 6.283185307179586
-#define VISION_RANGE 4096.0
+#define VISION_RANGE __VISION_RANGE__
 #define RAYS 256.0
 #define LIGHT_DATA_WIDTH 2304.0
 
@@ -353,10 +353,16 @@ pub struct Lighting {
 
 impl Lighting {
     pub fn new(level: &Level, static_world: &StaticWorld) -> Self {
+        // Shader constants mirror the simulation vision; inject them so the
+        // packed ray distances decode with the same range the CPU used.
+        let world_fragment = WORLD_FRAGMENT
+            .replace("__HALF_ANGLE__", &glsl_float(HALF_ANGLE))
+            .replace("__VISION_RANGE__", &glsl_float(VISION_RANGE));
+        let mask_fragment = MASK_FRAGMENT.replace("__VISION_RANGE__", &glsl_float(VISION_RANGE));
         let world = load_material(
             ShaderSource::Glsl {
                 vertex: VERTEX,
-                fragment: WORLD_FRAGMENT,
+                fragment: &world_fragment,
             },
             MaterialParams {
                 pipeline_params: PipelineParams {
@@ -382,7 +388,7 @@ impl Lighting {
         let mask = load_material(
             ShaderSource::Glsl {
                 vertex: VERTEX,
-                fragment: MASK_FRAGMENT,
+                fragment: &mask_fragment,
             },
             MaterialParams {
                 pipeline_params: PipelineParams {
@@ -846,6 +852,12 @@ fn mask_uniforms() -> Vec<UniformDesc> {
 }
 
 /// Store a distance as a normalised 16-bit value across two RGBA8 channels.
+/// GLSL floats need a decimal point; Rust's `Debug` keeps the shortest
+/// round-tripping form and prints `1200.0` rather than the integer `1200`.
+fn glsl_float(value: f32) -> String {
+    format!("{value:?}")
+}
+
 fn pack_distance(image: &mut Image, index: usize, distance: f32) {
     let normalized = (distance / VISION_RANGE).clamp(0.0, 1.0);
     let value = (normalized * 65535.0).round() as u32;
@@ -948,7 +960,7 @@ mod tests {
     fn packed_distances_round_trip_with_subpixel_error() {
         let mut image =
             Image::gen_image_color(LIGHT_DATA_WIDTH as u16, 1, Color::new(0.0, 0.0, 0.0, 1.0));
-        for (index, distance) in [0.0, 1.0, 520.0, 1600.0, 4096.0].iter().enumerate() {
+        for (index, distance) in [0.0, 1.0, 260.0, 520.0, VISION_RANGE].iter().enumerate() {
             pack_distance(&mut image, index, *distance);
             let hi = image.bytes[index * 4] as u32;
             let lo = image.bytes[index * 4 + 1] as u32;

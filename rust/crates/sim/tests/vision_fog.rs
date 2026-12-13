@@ -1,8 +1,9 @@
 use std::f32::consts::PI;
 
+use sky_sim::vision::{HALF_ANGLE, VISION_RANGE};
 use sky_sim::{
     with_synthetic, Bounds, Entity, Level, LevelWorld, Point, Sim, StaticWorld, SyntheticOptions,
-    Vec2, DEFAULT_DT,
+    Vec2, Vision, DEFAULT_DT,
 };
 
 const LEVEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../levels/level1.json");
@@ -88,6 +89,38 @@ fn remembered_geometry_keeps_only_the_seen_chunk() {
     assert!(
         max_y - min_y > 20.0,
         "the platform was remembered as its top surface only ({min_y}..{max_y})"
+    );
+}
+
+#[test]
+fn vision_cone_is_150_degrees_and_stops_at_its_range() {
+    assert!(
+        (HALF_ANGLE.to_degrees() * 2.0 - 150.0).abs() < 0.01,
+        "cone = {:.2} degrees",
+        HALF_ANGLE.to_degrees() * 2.0
+    );
+    assert!(
+        VISION_RANGE < 1000.0,
+        "view distance should be bounded, got {VISION_RANGE}"
+    );
+
+    let world = StaticWorld::from_level(&level());
+    let mut vision = Vision::new();
+    // Look into the open sky: no wall blocks these rays, so they stop at range.
+    vision.cast(&world, Vec2::new(120.0, 600.0), -PI / 2.0);
+    assert!(
+        vision
+            .distances
+            .iter()
+            .all(|&distance| distance <= VISION_RANGE),
+        "a ray reached past the view range"
+    );
+    assert!(
+        vision
+            .distances
+            .iter()
+            .any(|&distance| (distance - VISION_RANGE).abs() < 0.01),
+        "no ray stopped at the view range"
     );
 }
 

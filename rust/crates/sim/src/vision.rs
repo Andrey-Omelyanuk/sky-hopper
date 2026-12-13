@@ -9,10 +9,13 @@ use glam::Vec2;
 use crate::world::StaticWorld;
 
 pub const RAY_COUNT: usize = 128;
-pub const HALF_ANGLE: f32 = 0.628_318_5;
-pub const VISION_RANGE: f32 = 4096.0;
-/// Fog memory only checks objects within roughly a screen distance.
-pub const MEMORY_RANGE: f32 = 1600.0;
+/// 150-degree cone: 75 degrees to each side of the facing direction.
+pub const HALF_ANGLE: f32 = 1.308_996_9;
+/// Visibility stops at this distance even when no wall blocks the ray. It is
+/// shorter than the visible screen diagonal, so the cone has a visible edge.
+pub const VISION_RANGE: f32 = 600.0;
+/// Fog memory only checks objects within the visible range.
+pub const MEMORY_RANGE: f32 = VISION_RANGE;
 
 #[derive(Debug, Clone)]
 pub struct Vision {
