@@ -6,7 +6,7 @@
 //! make the shape of the world and the vision cone comparable with Godot.
 
 use macroquad::prelude::*;
-use sky_sim::level::Entity;
+use sky_sim::level::{Entity, LevelEntry};
 use sky_sim::vision::HALF_ANGLE;
 use sky_sim::{Level, Sim, SpiderState, FIREBALL_EXPLOSION_RADIUS};
 
@@ -51,6 +51,7 @@ pub struct SceneFlags {
 pub enum ScreenState {
     Menu,
     Settings,
+    Editor,
     Playing,
 }
 
@@ -58,7 +59,6 @@ pub enum ScreenState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayKind {
     None,
-    Menu,
     Win,
 }
 
@@ -127,12 +127,13 @@ pub fn draw_frame(
 pub fn draw_overlay(kind: OverlayKind, sim: &Sim, camera: &Camera) {
     match kind {
         OverlayKind::None => {}
-        OverlayKind::Menu => draw_menu(sim, camera),
         OverlayKind::Win => draw_win(sim, camera),
     }
 }
 
-fn draw_menu(sim: &Sim, camera: &Camera) {
+/// Shared level list: every level gets a Play row and a visible
+/// "Редактировать" badge next to it.
+pub fn draw_level_menu(entries: &[LevelEntry], selected: usize, camera: &Camera) {
     let ui = camera.ui_scale();
     draw_rectangle(
         0.0,
@@ -142,48 +143,41 @@ fn draw_menu(sim: &Sim, camera: &Camera) {
         Color::new(0.02, 0.031, 0.059, 0.62),
     );
 
-    let py = draw_panel(ui, 560.0, 450.0);
-    let mut y = py + 70.0 * ui;
+    let rows = entries.len().max(1) as f32;
+    let py = draw_panel(ui, 720.0, 250.0 + rows * 76.0);
+    let mut y = py + 54.0 * ui;
+    draw_centered("SKY HOPPER", y, 52.0 * ui, Color::new(1.0, 0.459, 0.4, 1.0));
+    y += 38.0 * ui;
+    draw_centered("Choose a level", y, 20.0 * ui, UI_TEXT);
+    y += 42.0 * ui;
 
-    draw_centered("SKY HOPPER", y, 58.0 * ui, Color::new(1.0, 0.459, 0.4, 1.0));
-    y += 44.0 * ui;
-    draw_centered(
-        &format!("Rust - {}", sim.level_meta().name),
-        y,
-        20.0 * ui,
-        Color::new(0.859, 0.918, 1.0, 0.85),
-    );
-    y += 52.0 * ui;
-
-    for line in [
-        "A/D move, Space jump",
-        "Mouse aims, E / LMB shoots",
-        "1/2 weapon, R restart",
-    ] {
-        draw_centered(line, y, 19.0 * ui, Color::new(0.741, 0.851, 0.949, 0.85));
-        y += 28.0 * ui;
+    for (index, entry) in entries.iter().enumerate() {
+        let is_selected = index == selected;
+        let prefix = if is_selected { "> " } else { "  " };
+        let color = if is_selected {
+            Color::new(1.0, 0.792, 0.6, 1.0)
+        } else {
+            UI_TEXT
+        };
+        draw_centered(
+            &format!("{prefix}{}", entry.display_title()),
+            y,
+            24.0 * ui,
+            color,
+        );
+        y += 27.0 * ui;
+        draw_centered("[ Edit ]", y, 16.0 * ui, UI_DIM);
+        y += 24.0 * ui;
+        draw_centered(entry.display_subtitle(), y, 14.0 * ui, UI_DIM);
+        y += 25.0 * ui;
     }
 
-    y += 16.0 * ui;
+    y += 8.0 * ui;
     draw_centered(
-        "Enter / Space - play",
+        "Up/Down select   Enter/Space play   E edit   S settings   Esc quit",
         y,
-        22.0 * ui,
-        Color::new(1.0, 0.792, 0.6, 1.0),
-    );
-    y += 30.0 * ui;
-    draw_centered(
-        "S - settings",
-        y,
-        20.0 * ui,
-        Color::new(0.741, 0.851, 0.949, 0.85),
-    );
-    y += 28.0 * ui;
-    draw_centered(
-        "Esc - quit",
-        y,
-        18.0 * ui,
-        Color::new(0.741, 0.851, 0.949, 0.6),
+        16.0 * ui,
+        Color::new(0.741, 0.851, 0.949, 0.8),
     );
 }
 
@@ -550,6 +544,11 @@ fn draw_contact_shadows(level: &Level, sim: &Sim, camera: &Camera) {
 }
 
 fn draw_world(level: &Level, sim: &Sim, camera: &Camera) {
+    draw_world_static(level, camera);
+    draw_gameplay(sim, camera);
+}
+
+fn draw_world_static(level: &Level, camera: &Camera) {
     // Cave backdrops are behind every solid, so they do not depend on JSON
     // entity order.
     for entity in &level.entities {
@@ -626,8 +625,52 @@ fn draw_world(level: &Level, sim: &Sim, camera: &Camera) {
             Entity::Goal { pos, .. } => draw_goal(camera, *pos),
         }
     }
+}
 
-    draw_gameplay(sim, camera);
+/// Static editor view: the level geometry plus coins, spiders, drips and the
+/// player spawn. Dynamic gameplay state is not simulated in the editor.
+pub fn draw_editor_world(level: &Level, camera: &Camera) {
+    draw_sky(camera);
+    draw_world_static(level, camera);
+
+    for entity in &level.entities {
+        match entity {
+            Entity::Coin { pos, .. } => {
+                draw_coin_shape(
+                    camera,
+                    sky_sim::Vec2::new(pos.x, pos.y),
+                    sky_sim::Vec2::new(1.0, 1.0),
+                    1.0,
+                );
+            }
+            Entity::Spider { pos, .. } => {
+                draw_circle_world(
+                    camera,
+                    vec2(pos.x, pos.y),
+                    12.0,
+                    Color::new(0.5, 0.36, 0.55, 1.0),
+                );
+            }
+            Entity::Drip { pos, fall, .. } => {
+                let source = vec2(pos.x, pos.y);
+                let landing = vec2(pos.x, pos.y + *fall);
+                line_world(
+                    camera,
+                    source,
+                    landing,
+                    1.0,
+                    Color::new(0.55, 0.8, 1.0, 0.6),
+                );
+                draw_circle_world(camera, source, 3.0, Color::new(0.55, 0.8, 1.0, 0.9));
+            }
+            _ => {}
+        }
+    }
+
+    let spawn = level.player_spawn;
+    let p = vec2(spawn.x, spawn.y);
+    draw_circle_world(camera, p, 13.0, Color::new(0.35, 0.95, 1.0, 0.25));
+    draw_circle_world(camera, p, 5.0, Color::new(0.35, 0.95, 1.0, 1.0));
 }
 
 /// Coins (with bob/fade) and spiders at their simulated positions.

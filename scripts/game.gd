@@ -3,8 +3,8 @@ extends Node2D
 const RESPAWN_DELAY := 0.35
 const MENU_SCENE := "res://scenes/menu.tscn"
 
-@onready var player: CharacterBody2D = $World/Player
-@onready var goal: Area2D = $World/Goal
+var player: CharacterBody2D
+var goal: Area2D
 @onready var coins_label: Label = $HUD/Root/Coins
 @onready var deaths_label: Label = $HUD/Root/Deaths
 @onready var hint: Label = $HUD/Root/Hint
@@ -23,6 +23,18 @@ var _won := false
 
 
 func _ready() -> void:
+	# Геометрия уровня строится из JSON отложенно, поэтому ждём кадр,
+	# чтобы найти созданные ею Goal, Player и монеты.
+	_setup.call_deferred()
+
+
+func _setup() -> void:
+	player = get_node_or_null("World/Player") as CharacterBody2D
+	goal = get_node_or_null("World/Goal") as Area2D
+	if player == null or goal == null:
+		push_error("[game] уровень не создал Player или Goal")
+		return
+
 	_spawn = player.global_position
 
 	goal.reached.connect(_on_goal_reached)
@@ -82,7 +94,8 @@ func _on_player_died() -> void:
 
 
 func _respawn_player() -> void:
-	player.respawn(_spawn)
+	if player != null:
+		player.respawn(_spawn)
 
 
 func _on_respawn_finished() -> void:
@@ -94,7 +107,8 @@ func _on_goal_reached() -> void:
 	if _won:
 		return
 	_won = true
-	player.set_controls_enabled(false)
+	if player != null:
+		player.set_controls_enabled(false)
 	hint.visible = false
 	win_stats.text = "Монеты: %d / %d\nСмерти: %d" % [_coins_taken, _coins_total, _deaths]
 	win_panel.visible = true

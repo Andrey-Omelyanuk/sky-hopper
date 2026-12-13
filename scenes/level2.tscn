@@ -1,4 +1,4 @@
-[gd_scene load_steps=24 format=3]
+[gd_scene load_steps=25 format=3]
 
 [ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
 [ext_resource type="PackedScene" path="res://scenes/rock_platform.tscn" id="2_rock_platform"]
@@ -13,6 +13,7 @@
 [ext_resource type="Script" path="res://scripts/fog_memory.gd" id="11_fog_memory"]
 [ext_resource type="Shader" path="res://resources/memory_mask.gdshader" id="12_memory_shader"]
 [ext_resource type="PackedScene" path="res://scenes/spider.tscn" id="13_spider"]
+[ext_resource type="Script" path="res://scripts/level_geometry.gd" id="14_level_geometry"]
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_kill"]
 size = Vector2(4100, 300)
@@ -106,185 +107,13 @@ color = Color(0.024, 0.02, 0.018, 1)
 
 [node name="World" type="Node2D" parent="."]
 
+[node name="LevelGeometry" type="Node2D" parent="World"]
+script = ExtResource("14_level_geometry")
+default_level_file = "res://levels/level2.json"
+rock_platforms = true
+
 [node name="CaveTint" type="CanvasModulate" parent="World"]
 color = Color(0.16, 0.14, 0.12, 1)
-
-[node name="Ground" parent="World" instance=ExtResource("2_rock_platform")]
-position = Vector2(1920, 664)
-size = Vector2(3840, 48)
-
-[node name="Cave1" parent="World" instance=ExtResource("8_cave")]
-position = Vector2(320, 640)
-width = 640.0
-height = 420.0
-entrance_height = 370.0
-
-[node name="Cave2" parent="World" instance=ExtResource("8_cave")]
-position = Vector2(960, 640)
-width = 640.0
-height = 420.0
-entrance_height = 370.0
-crystal_color = Color(1, 0.722, 0.42, 1)
-
-[node name="Cave3" parent="World" instance=ExtResource("8_cave")]
-position = Vector2(1600, 640)
-width = 640.0
-height = 420.0
-entrance_height = 370.0
-
-[node name="Cave4" parent="World" instance=ExtResource("8_cave")]
-position = Vector2(2240, 640)
-width = 640.0
-height = 420.0
-entrance_height = 370.0
-crystal_color = Color(0.663, 0.545, 1, 1)
-
-[node name="Cave5" parent="World" instance=ExtResource("8_cave")]
-position = Vector2(2880, 640)
-width = 640.0
-height = 420.0
-entrance_height = 370.0
-
-[node name="Cave6" parent="World" instance=ExtResource("8_cave")]
-position = Vector2(3520, 640)
-width = 640.0
-height = 420.0
-entrance_height = 370.0
-crystal_color = Color(1, 0.722, 0.42, 1)
-
-[node name="Ledge1" parent="World" instance=ExtResource("2_rock_platform")]
-position = Vector2(420, 540)
-size = Vector2(200, 24)
-
-[node name="Ledge2" parent="World" instance=ExtResource("2_rock_platform")]
-position = Vector2(700, 450)
-size = Vector2(170, 24)
-
-[node name="Ledge3" parent="World" instance=ExtResource("2_rock_platform")]
-position = Vector2(980, 530)
-size = Vector2(180, 24)
-
-[node name="Ledge4" parent="World" instance=ExtResource("2_rock_platform")]
-position = Vector2(1270, 450)
-size = Vector2(180, 24)
-
-[node name="Ledge5" parent="World" instance=ExtResource("2_rock_platform")]
-position = Vector2(1560, 530)
-size = Vector2(160, 24)
-
-[node name="Ledge6" parent="World" instance=ExtResource("2_rock_platform")]
-position = Vector2(1850, 440)
-size = Vector2(200, 24)
-
-[node name="Ledge7" parent="World" instance=ExtResource("2_rock_platform")]
-position = Vector2(2130, 530)
-size = Vector2(160, 24)
-
-[node name="Ledge8" parent="World" instance=ExtResource("2_rock_platform")]
-position = Vector2(2420, 460)
-size = Vector2(190, 24)
-
-[node name="Ledge9" parent="World" instance=ExtResource("2_rock_platform")]
-position = Vector2(2710, 530)
-size = Vector2(170, 24)
-
-[node name="Ledge10" parent="World" instance=ExtResource("2_rock_platform")]
-position = Vector2(3000, 450)
-size = Vector2(180, 24)
-
-[node name="Ledge11" parent="World" instance=ExtResource("2_rock_platform")]
-position = Vector2(3300, 530)
-size = Vector2(180, 24)
-
-[node name="Ledge12" parent="World" instance=ExtResource("2_rock_platform")]
-position = Vector2(3550, 470)
-size = Vector2(150, 24)
-
-[node name="Spider1" parent="World" instance=ExtResource("13_spider")]
-position = Vector2(1450, 300)
-
-[node name="Spider2" parent="World" instance=ExtResource("13_spider")]
-position = Vector2(2600, 300)
-
-[node name="Coin1" parent="World" instance=ExtResource("3_coin")]
-position = Vector2(230, 605)
-
-[node name="Coin2" parent="World" instance=ExtResource("3_coin")]
-position = Vector2(420, 478)
-
-[node name="Coin3" parent="World" instance=ExtResource("3_coin")]
-position = Vector2(700, 388)
-
-[node name="Coin4" parent="World" instance=ExtResource("3_coin")]
-position = Vector2(980, 468)
-
-[node name="Coin5" parent="World" instance=ExtResource("3_coin")]
-position = Vector2(1270, 388)
-
-[node name="Coin6" parent="World" instance=ExtResource("3_coin")]
-position = Vector2(1560, 468)
-
-[node name="Coin7" parent="World" instance=ExtResource("3_coin")]
-position = Vector2(1850, 378)
-
-[node name="Coin8" parent="World" instance=ExtResource("3_coin")]
-position = Vector2(2130, 468)
-
-[node name="Coin9" parent="World" instance=ExtResource("3_coin")]
-position = Vector2(2420, 398)
-
-[node name="Coin10" parent="World" instance=ExtResource("3_coin")]
-position = Vector2(2710, 468)
-
-[node name="Coin11" parent="World" instance=ExtResource("3_coin")]
-position = Vector2(3000, 388)
-
-[node name="Coin12" parent="World" instance=ExtResource("3_coin")]
-position = Vector2(3300, 468)
-
-[node name="Coin13" parent="World" instance=ExtResource("3_coin")]
-position = Vector2(3550, 408)
-
-[node name="Coin14" parent="World" instance=ExtResource("3_coin")]
-position = Vector2(3600, 605)
-
-[node name="Spike1" parent="World" instance=ExtResource("4_spike")]
-position = Vector2(1120, 632)
-
-[node name="Spike2" parent="World" instance=ExtResource("4_spike")]
-position = Vector2(2050, 632)
-
-[node name="Spike3" parent="World" instance=ExtResource("4_spike")]
-position = Vector2(2920, 632)
-
-[node name="Goal" parent="World" instance=ExtResource("5_goal")]
-position = Vector2(3700, 640)
-
-[node name="KillZone" type="Area2D" parent="World"]
-position = Vector2(1920, 920)
-collision_layer = 0
-collision_mask = 2
-monitorable = false
-script = ExtResource("7_hazard")
-
-[node name="CollisionShape2D" type="CollisionShape2D" parent="World/KillZone"]
-shape = SubResource("RectangleShape2D_kill")
-
-[node name="LeftWall" type="StaticBody2D" parent="World"]
-position = Vector2(20, 400)
-collision_layer = 1
-collision_mask = 0
-
-[node name="CollisionShape2D" type="CollisionShape2D" parent="World/LeftWall"]
-shape = SubResource("RectangleShape2D_wall")
-
-[node name="RightWall" type="StaticBody2D" parent="World"]
-position = Vector2(3820, 400)
-collision_layer = 1
-collision_mask = 0
-
-[node name="CollisionShape2D" type="CollisionShape2D" parent="World/RightWall"]
-shape = SubResource("RectangleShape2D_wall")
 
 [node name="Player" parent="World" instance=ExtResource("6_player")]
 position = Vector2(120, 600)

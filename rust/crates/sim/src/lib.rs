@@ -5,6 +5,7 @@
 //! replayed and benchmarked without a window.
 
 pub mod drips;
+pub mod editor;
 pub mod fog;
 pub mod gameplay;
 pub mod geometry;
@@ -20,6 +21,7 @@ pub mod vision;
 pub mod world;
 
 pub use drips::{Drip, Drips};
+pub use editor::{LevelEditor, PaletteKind};
 pub use fog::{FogMemory, MemoryStats};
 pub use gameplay::{
     CoinState, Fireball, Gameplay, LaserBeam, Spider, SpiderState, FIREBALL_EXPLOSION_DURATION,
@@ -28,7 +30,9 @@ pub use gameplay::{
 pub use geometry::{ray_rect_t, Rect};
 pub use glam::Vec2;
 pub use input::{InputFrame, Weapon};
-pub use level::{Bounds, Entity, Level, LevelWorld, Point, Result};
+pub use level::{
+    levels_dir, Bounds, Entity, Level, LevelEntry, LevelManifest, LevelWorld, Point, Result,
+};
 pub use player::{MovementConfig, PlayerState, PLAYER_SIZE};
 pub use replay::{Replay, ReplayCursor, ReplayFrame};
 pub use scenario::{with_synthetic, SyntheticOptions};

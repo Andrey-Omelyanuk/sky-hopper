@@ -6,11 +6,12 @@ Rust port. Scenes, GDScript, lighting, synthesized audio and the headless test
 harness live here.
 
 ## Boundaries
-- Does: level scenes, player/enemy/weapon behavior, vision cone and fog memory,
-  lighting, synthesized sound, HUD and menu.
-- Does not: read `levels/*.json` at runtime. The shared level contract is
-  mirrored into `scenes/main.tscn` and `scenes/level2.tscn` by hand.
+- Does: runtime loading of `levels/*.json`, level scenes, player/enemy/weapon
+  behavior, vision cone and fog memory, lighting, synthesized sound, HUD,
+  menu and the level editor.
 - Does not: own the Rust simulation or its benchmarks; those live in `rust/`.
+- Does not: create new levels or edit houses/caves/drip sources in the first
+  editor version; they are preserved on save.
 
 ## Tech Stack
 Godot 4.3+ (verified on 4.5), GDScript, GL Compatibility renderer. No external
@@ -41,14 +42,21 @@ art or audio assets: visuals are drawn by code and sounds are synthesized.
   follow the player underground.
 - `MoonLight` is disabled while the player is inside a `pit_caves` node: the
   moon is weak and cold and must not light the cave depth.
-- A change to `levels/*.json` still needs a matching manual edit of the Godot
-  scene; the importer is a convention, not runtime code.
+- `scenes/main.tscn` and `scenes/level2.tscn` are environment templates; the
+  `World/LevelGeometry` node clears itself and builds entities from the JSON.
+  Do not mirror geometry back into the scenes.
+- `GameState` carries the selected level between menu, game and editor.
+  Geometry is built deferred because a scene cannot add children during its
+  own `_ready`; `game.gd` also resolves `Goal`/`Player` deferred.
+- The editor saves into the same `res://levels/*.json` file Rust reads, so an
+  edit made in one runtime is visible to the other on the next level load.
 
 ## Verification
 Run from the project root:
 - `tools/godot/godot --headless --path . --script tests/smoke_test.gd`
 - `tools/godot/godot --headless --path . --script tests/levels_test.gd`
 - `tools/godot/godot --headless --path . --script tests/pit_cave_test.gd`
+- `tools/godot/godot --headless --path . --script tests/level_editor_test.gd`
 
 A story is done when its behavior tests are green, the full suite above passes,
 and each `## Поведение` item has a test named after it.

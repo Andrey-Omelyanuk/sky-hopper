@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "levels": [
+    {
+      "id": "level1",
+      "name": "level1_night_hills",
+      "file": "level1.json",
+      "title": "1  ·  Ночные холмы",
+      "title_en": "1  -  Night Hills",
+      "subtitle": "Платформы, дом и пещера под звёздами",
+      "subtitle_en": "Platforms, a house and a cave under the stars",
+      "scene": "res://scenes/main.tscn",
+      "template": "surface"
+    },
+    {
+      "id": "level2",
+      "name": "level2_cave",
+      "file": "level2.json",
+      "title": "2  ·  Пещера",
+      "title_en": "2  -  Cave",
+      "subtitle": "Тёмные тоннели без выхода наружу",
+      "subtitle_en": "Dark tunnels with no way out",
+      "scene": "res://scenes/level2.tscn",
+      "template": "cave"
+    }
+  ]
+}

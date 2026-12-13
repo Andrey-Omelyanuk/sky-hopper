@@ -183,6 +183,9 @@ pub fn help() -> &'static str {
      \x20   A/D or arrows  move, Space/W/Up jump, mouse aims the cone\n\
      \x20   E/LMB shoot, 1/2 laser/fireball, F vision, M memory, G grid\n\
      \x20   R restart, Enter/Space start, Esc menu/quit\n\
+     \x20   Menu: Up/Down select, Enter play, E edit, S settings\n\
+     \x20   Editor: LMB move, RMB/Delete remove, 1-4 palette,\n\
+     \x20           S save, Enter play, Esc menu\n\
      \x20   F12 save /tmp/sky-hopper-view.png"
 }
 

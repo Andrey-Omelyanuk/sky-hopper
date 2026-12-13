@@ -9,7 +9,7 @@
 //! house/cave `pos` is the floor point at the middle of the building
 //! (the node origin in the Godot scenes).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -84,6 +84,26 @@ pub struct Level {
 impl Level {
     pub fn from_json_str(json: &str) -> Result<Self> {
         Ok(serde_json::from_str(json)?)
+    }
+
+    pub fn to_json_string(&self) -> Result<String> {
+        let mut json = serde_json::to_string_pretty(self)?;
+        json.push('\n');
+        Ok(json)
+    }
+
+    /// Write the level back to the shared JSON contract. The editor uses this
+    /// so a change made in one runtime is visible to the other on the next
+    /// level load.
+    pub fn save_to_path(&self, path: impl AsRef<Path>) -> Result<()> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        std::fs::write(path, self.to_json_string()?)?;
+        Ok(())
     }
 
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self> {
@@ -221,6 +241,91 @@ pub enum Entity {
     },
 }
 
+/// Shared level list used by every runtime's menu.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct LevelEntry {
+    pub id: String,
+    pub name: String,
+    pub file: String,
+    pub title: String,
+    #[serde(default)]
+    pub title_en: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub subtitle_en: String,
+    #[serde(default)]
+    pub scene: String,
+    #[serde(default)]
+    pub template: String,
+}
+
+impl LevelEntry {
+    pub fn path(&self, root: &Path) -> PathBuf {
+        root.join(&self.file)
+    }
+
+    /// Macroquad's built-in font has no Cyrillic glyphs (and some punctuation
+    /// can corrupt its atlas), so the Rust menu prefers an ASCII label and
+    /// falls back to the ASCII `name`/`file` fields. Godot keeps the Russian
+    /// `title`/`subtitle`.
+    pub fn display_title(&self) -> &str {
+        if self.title_en.is_empty() {
+            &self.name
+        } else {
+            &self.title_en
+        }
+    }
+
+    pub fn display_subtitle(&self) -> &str {
+        if self.subtitle_en.is_empty() {
+            &self.file
+        } else {
+            &self.subtitle_en
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct LevelManifest {
+    pub format: u32,
+    pub levels: Vec<LevelEntry>,
+}
+
+impl LevelManifest {
+    pub fn from_json_str(json: &str) -> Result<Self> {
+        Ok(serde_json::from_str(json)?)
+    }
+
+    pub fn from_path(path: impl AsRef<Path>) -> Result<Self> {
+        let json = std::fs::read_to_string(path)?;
+        Self::from_json_str(&json)
+    }
+
+    pub fn default_path() -> PathBuf {
+        levels_dir().join("index.json")
+    }
+
+    pub fn from_default() -> Result<Self> {
+        Self::from_path(Self::default_path())
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self.format != 1 {
+            return Err(format!("unsupported manifest format {}", self.format).into());
+        }
+        if self.levels.is_empty() {
+            return Err("level manifest is empty".into());
+        }
+        Ok(())
+    }
+}
+
+/// Directory that contains `index.json`, `level1.json` and the replays.
+pub fn levels_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../levels")
+}
+
 impl Entity {
     pub fn name(&self) -> &str {
         match self {
@@ -252,6 +357,107 @@ impl Entity {
             | Entity::Wall { pos, .. }
             | Entity::KillZone { pos, .. } => *pos,
         }
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Entity::Platform { .. } => "platform",
+            Entity::Coin { .. } => "coin",
+            Entity::Spike { .. } => "spike",
+            Entity::Spider { .. } => "spider",
+            Entity::Goal { .. } => "goal",
+            Entity::House { .. } => "house",
+            Entity::Cave { .. } => "cave",
+            Entity::CaveTunnel { .. } => "cave_tunnel",
+            Entity::Drip { .. } => "drip",
+            Entity::Wall { .. } => "wall",
+            Entity::KillZone { .. } => "kill_zone",
+        }
+    }
+
+    /// Buildings and drip sources are not editable in the first editor.
+    pub fn editable(&self) -> bool {
+        !matches!(
+            self,
+            Entity::House { .. }
+                | Entity::Cave { .. }
+                | Entity::CaveTunnel { .. }
+                | Entity::Drip { .. }
+        )
+    }
+
+    pub fn set_position(&mut self, new_pos: Point) {
+        match self {
+            Entity::Platform { pos, .. }
+            | Entity::Coin { pos, .. }
+            | Entity::Spike { pos, .. }
+            | Entity::Spider { pos, .. }
+            | Entity::Goal { pos, .. }
+            | Entity::House { pos, .. }
+            | Entity::Cave { pos, .. }
+            | Entity::CaveTunnel { pos, .. }
+            | Entity::Drip { pos, .. }
+            | Entity::Wall { pos, .. }
+            | Entity::KillZone { pos, .. } => *pos = new_pos,
+        }
+    }
+
+    pub fn size(&self) -> Option<Point> {
+        match self {
+            Entity::Platform { size, .. }
+            | Entity::Wall { size, .. }
+            | Entity::KillZone { size, .. } => Some(*size),
+            _ => None,
+        }
+    }
+
+    pub fn set_size(&mut self, new_size: Point) {
+        let clamped = Point::new(new_size.x.max(8.0), new_size.y.max(8.0));
+        match self {
+            Entity::Platform { size, .. }
+            | Entity::Wall { size, .. }
+            | Entity::KillZone { size, .. } => *size = clamped,
+            _ => {}
+        }
+    }
+
+    /// Axis-aligned bounds used by the editor's mouse hit testing.
+    pub fn aabb(&self) -> Option<(Point, Point)> {
+        let c = self.position();
+        Some(match self {
+            Entity::Platform { size, .. }
+            | Entity::Wall { size, .. }
+            | Entity::KillZone { size, .. } => (
+                Point::new(c.x - size.x * 0.5, c.y - size.y * 0.5),
+                Point::new(c.x + size.x * 0.5, c.y + size.y * 0.5),
+            ),
+            Entity::House { width, height, .. }
+            | Entity::Cave { width, height, .. }
+            | Entity::CaveTunnel { width, height, .. } => (
+                Point::new(c.x - *width * 0.5, c.y - *height),
+                Point::new(c.x + *width * 0.5, c.y),
+            ),
+            Entity::Coin { .. } => (
+                Point::new(c.x - 14.0, c.y - 14.0),
+                Point::new(c.x + 14.0, c.y + 14.0),
+            ),
+            Entity::Spike { .. } => (
+                Point::new(c.x - 22.0, c.y - 9.0),
+                Point::new(c.x + 22.0, c.y + 9.0),
+            ),
+            Entity::Spider { .. } => (
+                Point::new(c.x - 16.0, c.y - 16.0),
+                Point::new(c.x + 16.0, c.y + 16.0),
+            ),
+            Entity::Goal { .. } => (
+                Point::new(c.x - 36.0, c.y - 150.0),
+                Point::new(c.x + 36.0, c.y),
+            ),
+            Entity::Drip { fall, .. } => (
+                Point::new(c.x - 4.0, c.y),
+                Point::new(c.x + 4.0, c.y + *fall),
+            ),
+        })
     }
 
     /// Static geometry that blocks movement, light and vision rays.

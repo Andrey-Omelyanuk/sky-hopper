@@ -1,0 +1,65 @@
+{
+  "format": 1,
+  "name": "level2_cave",
+  "world": {
+    "bounds": {
+      "min": { "x": -40.0, "y": -1000.0 },
+      "max": { "x": 3860.0, "y": 1050.0 }
+    },
+    "kill_plane_y": 1000.0,
+    "gravity": 1500.0
+  },
+  "player_spawn": { "x": 120.0, "y": 600.0 },
+  "entities": [
+    { "kind": "platform", "name": "Ground", "pos": { "x": 1920.0, "y": 664.0 }, "size": { "x": 3840.0, "y": 48.0 }, "casts_shadow": true },
+
+    { "kind": "cave", "name": "Cave1", "pos": { "x": 320.0, "y": 640.0 }, "width": 640.0, "height": 420.0, "wall_thickness": 30.0, "entrance_height": 370.0 },
+    { "kind": "cave", "name": "Cave2", "pos": { "x": 960.0, "y": 640.0 }, "width": 640.0, "height": 420.0, "wall_thickness": 30.0, "entrance_height": 370.0 },
+    { "kind": "cave", "name": "Cave3", "pos": { "x": 1600.0, "y": 640.0 }, "width": 640.0, "height": 420.0, "wall_thickness": 30.0, "entrance_height": 370.0 },
+    { "kind": "cave", "name": "Cave4", "pos": { "x": 2240.0, "y": 640.0 }, "width": 640.0, "height": 420.0, "wall_thickness": 30.0, "entrance_height": 370.0 },
+    { "kind": "cave", "name": "Cave5", "pos": { "x": 2880.0, "y": 640.0 }, "width": 640.0, "height": 420.0, "wall_thickness": 30.0, "entrance_height": 370.0 },
+    { "kind": "cave", "name": "Cave6", "pos": { "x": 3520.0, "y": 640.0 }, "width": 640.0, "height": 420.0, "wall_thickness": 30.0, "entrance_height": 370.0 },
+
+    { "kind": "platform", "name": "Ledge1", "pos": { "x": 420.0, "y": 540.0 }, "size": { "x": 200.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ledge2", "pos": { "x": 700.0, "y": 450.0 }, "size": { "x": 170.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ledge3", "pos": { "x": 980.0, "y": 530.0 }, "size": { "x": 180.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ledge4", "pos": { "x": 1270.0, "y": 450.0 }, "size": { "x": 180.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ledge5", "pos": { "x": 1560.0, "y": 530.0 }, "size": { "x": 160.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ledge6", "pos": { "x": 1850.0, "y": 440.0 }, "size": { "x": 200.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ledge7", "pos": { "x": 2130.0, "y": 530.0 }, "size": { "x": 160.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ledge8", "pos": { "x": 2420.0, "y": 460.0 }, "size": { "x": 190.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ledge9", "pos": { "x": 2710.0, "y": 530.0 }, "size": { "x": 170.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ledge10", "pos": { "x": 3000.0, "y": 450.0 }, "size": { "x": 180.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ledge11", "pos": { "x": 3300.0, "y": 530.0 }, "size": { "x": 180.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ledge12", "pos": { "x": 3550.0, "y": 470.0 }, "size": { "x": 150.0, "y": 24.0 }, "casts_shadow": true },
+
+    { "kind": "spider", "name": "Spider1", "pos": { "x": 1450.0, "y": 300.0 }, "trigger_radius": 90.0, "drop_delay": 0.06, "fall_gravity": 4200.0, "max_fall_speed": 1600.0, "recover_delay": 1.4, "climb_speed": 160.0 },
+    { "kind": "spider", "name": "Spider2", "pos": { "x": 2600.0, "y": 300.0 }, "trigger_radius": 90.0, "drop_delay": 0.06, "fall_gravity": 4200.0, "max_fall_speed": 1600.0, "recover_delay": 1.4, "climb_speed": 160.0 },
+
+    { "kind": "coin", "name": "Coin1", "pos": { "x": 230.0, "y": 605.0 } },
+    { "kind": "coin", "name": "Coin2", "pos": { "x": 420.0, "y": 478.0 } },
+    { "kind": "coin", "name": "Coin3", "pos": { "x": 700.0, "y": 388.0 } },
+    { "kind": "coin", "name": "Coin4", "pos": { "x": 980.0, "y": 468.0 } },
+    { "kind": "coin", "name": "Coin5", "pos": { "x": 1270.0, "y": 388.0 } },
+    { "kind": "coin", "name": "Coin6", "pos": { "x": 1560.0, "y": 468.0 } },
+    { "kind": "coin", "name": "Coin7", "pos": { "x": 1850.0, "y": 378.0 } },
+    { "kind": "coin", "name": "Coin8", "pos": { "x": 2130.0, "y": 468.0 } },
+    { "kind": "coin", "name": "Coin9", "pos": { "x": 2420.0, "y": 398.0 } },
+    { "kind": "coin", "name": "Coin10", "pos": { "x": 2710.0, "y": 468.0 } },
+    { "kind": "coin", "name": "Coin11", "pos": { "x": 3000.0, "y": 388.0 } },
+    { "kind": "coin", "name": "Coin12", "pos": { "x": 3300.0, "y": 468.0 } },
+    { "kind": "coin", "name": "Coin13", "pos": { "x": 3550.0, "y": 408.0 } },
+    { "kind": "coin", "name": "Coin14", "pos": { "x": 3600.0, "y": 605.0 } },
+
+    { "kind": "spike", "name": "Spike1", "pos": { "x": 1120.0, "y": 632.0 } },
+    { "kind": "spike", "name": "Spike2", "pos": { "x": 2050.0, "y": 632.0 } },
+    { "kind": "spike", "name": "Spike3", "pos": { "x": 2920.0, "y": 632.0 } },
+
+    { "kind": "goal", "name": "Goal", "pos": { "x": 3700.0, "y": 640.0 } },
+
+    { "kind": "kill_zone", "name": "KillZone", "pos": { "x": 1920.0, "y": 920.0 }, "size": { "x": 4100.0, "y": 300.0 } },
+
+    { "kind": "wall", "name": "LeftWall", "pos": { "x": 20.0, "y": 400.0 }, "size": { "x": 60.0, "y": 900.0 } },
+    { "kind": "wall", "name": "RightWall", "pos": { "x": 3820.0, "y": 400.0 }, "size": { "x": 60.0, "y": 900.0 } }
+  ]
+}

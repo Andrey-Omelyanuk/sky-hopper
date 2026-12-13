@@ -18,7 +18,9 @@ Rust 2021, `bevy_ecs`, `glam`, `serde_json`, `macroquad`, system audio players (
 - `../levels` — shared JSON level data and replay input.
 
 ## Non-Obvious Rules
-- `levels/*.json` is the shared level contract. Rust reads it directly; Godot does not read it yet, so a Rust-only change can temporarily make the JSON describe content that Godot has not caught up with.
+- `levels/index.json` is the shared menu list and `levels/*.json` is the shared
+  level contract. Both Rust and Godot read them directly; the editor saves
+  back into the same files.
 - The simulation owns geometry, movement, vision rays and object state. Audio and lighting are presentation concerns and live in `crates/view`.
 - Audio events are derived by comparing simulation state between frames; the simulation must not depend on a window or audio device.
 - The renderer's FOV overlay is screen-space: anything outside the cone, including the sky, is dark.
@@ -29,5 +31,6 @@ Run from `rust/`:
 - `cargo fmt --all -- --check`
 - `cargo clippy --all-targets -- -D warnings`
 - Render smoke: `cargo run -p sky-view -- --screenshot /tmp/sky-view.png --at-tick 0`
+- Shared editor contract: `cargo test -p sky-sim --test editor_contract`
 
 A story is done when its behavior tests are green, formatting/clippy pass, and the render smoke produces a PNG.

@@ -4,13 +4,18 @@
 Engine-agnostic, deterministic fixed-tick simulation for Sky Hopper. It is the source of truth for movement, collisions, level geometry, FOV rays, fog memory and gameplay state.
 
 ## Boundaries
-- Does: level JSON loading/validation, static AABB world, player movement, vision rays, fog memory, coins/spikes/spiders/goal/weapons, death and respawn, drip timing.
+- Does: level JSON loading/validation/saving, the shared level manifest,
+  engine-agnostic editor model, static AABB world, player movement, vision
+  rays, fog memory, coins/spikes/spiders/goal/weapons, death and respawn,
+  drip timing.
 - Does not: render, light, play sound, read input devices, or know about macroquad/Godot types.
 
 ## Patterns
 - Keep per-tick systems in `sim.rs`; state lives in ECS resources.
 - Tests in `crates/sim/tests/` mirror story behavior and use real per-tick stepping.
 - New level entity variants must be handled in `level.rs`, `world.rs`, `fog.rs`, `gameplay.rs` and the renderer.
+- `editor.rs` only mutates the `Level`; input and drawing live in `crates/view`.
+  Houses, caves, cave tunnels and drip sources are never edited.
 
 ## Non-Obvious Rules
 - `levels/*.json` is the shared contract; `crates/sim/tests/contract.rs` pins its current counts. Update that test when a story intentionally changes the level layout.

@@ -12,12 +12,13 @@ mod args;
 mod audio;
 mod camera;
 mod draw;
+mod editor_ui;
 mod lighting;
 mod settings;
 
 use macroquad::prelude::*;
-use sky_sim::level::{Level, Point};
-use sky_sim::{InputFrame, Replay, Sim, Weapon, DEFAULT_DT, DEFAULT_TICK_RATE};
+use sky_sim::level::{levels_dir, Level, LevelManifest, Point};
+use sky_sim::{InputFrame, LevelEditor, Replay, Sim, Weapon, DEFAULT_DT, DEFAULT_TICK_RATE};
 use std::time::Instant;
 
 use crate::camera::{Camera, Limits};
@@ -67,6 +68,23 @@ async fn run() -> Result<(), String> {
         .validate()
         .map_err(|error| format!("invalid level {}: {error}", args.level.display()))?;
 
+    let manifest = LevelManifest::from_default()
+        .map_err(|error| format!("failed to load level manifest: {error}"))?;
+    manifest
+        .validate()
+        .map_err(|error| format!("invalid level manifest: {error}"))?;
+    let selected_file = args
+        .level
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let mut menu_selected = manifest
+        .levels
+        .iter()
+        .position(|entry| entry.file == selected_file)
+        .unwrap_or(0)
+        .min(manifest.levels.len().saturating_sub(1));
+
     let mut settings = Settings::load();
     set_fullscreen(settings.fullscreen);
 
@@ -94,7 +112,8 @@ async fn run() -> Result<(), String> {
     let ui_scale = (viewport.x / camera::DESIGN_WIDTH)
         .min(viewport.y / camera::DESIGN_HEIGHT)
         .max(0.01);
-    let mut camera = Camera::new(args.zoom * ui_scale, viewport, Limits::GODOT_LEVEL1);
+    let gameplay_zoom = args.zoom * ui_scale;
+    let mut camera = Camera::new(gameplay_zoom, viewport, Limits::GODOT_LEVEL1);
     camera.snap_to(sim_world(sim.player().pos));
 
     let mut flags = SceneFlags {
@@ -124,7 +143,9 @@ async fn run() -> Result<(), String> {
         draw::draw_frame(&level, &sim, &camera, &flags, hud, &mut lighting);
         match args.overlay {
             args::OverlayMode::None => draw::draw_overlay(OverlayKind::None, &sim, &camera),
-            args::OverlayMode::Menu => draw::draw_overlay(OverlayKind::Menu, &sim, &camera),
+            args::OverlayMode::Menu => {
+                draw::draw_level_menu(&manifest.levels, menu_selected, &camera)
+            }
             args::OverlayMode::Win => draw::draw_overlay(OverlayKind::Win, &sim, &camera),
             args::OverlayMode::Settings => draw::draw_settings(&settings, 0, &camera),
         }
@@ -170,6 +191,7 @@ async fn run() -> Result<(), String> {
     } else {
         ScreenState::Menu
     };
+    let mut editor: Option<editor_ui::EditorUi> = None;
 
     let mut bench_left = args.bench_frames as i32;
     if bench_left > 0 {
@@ -192,6 +214,9 @@ async fn run() -> Result<(), String> {
                 ScreenState::Settings => {
                     screen = ScreenState::Menu;
                 }
+                ScreenState::Editor => {
+                    screen = ScreenState::Menu;
+                }
                 ScreenState::Playing => {
                     screen = ScreenState::Menu;
                     accumulator = 0.0;
@@ -200,16 +225,65 @@ async fn run() -> Result<(), String> {
         }
 
         if screen == ScreenState::Menu {
+            let count = manifest.levels.len();
+            if count > 0 {
+                if is_key_pressed(KeyCode::Up) || is_key_pressed(KeyCode::W) {
+                    menu_selected = (menu_selected + count - 1) % count;
+                } else if is_key_pressed(KeyCode::Down) {
+                    menu_selected = (menu_selected + 1) % count;
+                }
+            }
             if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
-                screen = ScreenState::Playing;
-                accumulator = 0.0;
+                if let Some(entry) = manifest.levels.get(menu_selected) {
+                    let path = entry.path(&levels_dir());
+                    apply_level(&mut level, &mut sim, &mut lighting, &path)?;
+                    camera.zoom = gameplay_zoom;
+                    camera.snap_to(sim_world(sim.player().pos));
+                    ticks_done = 0;
+                    replay_index = 0;
+                    held_input = InputFrame::default();
+                    active_weapon = Weapon::None;
+                    if let Some(sfx) = &mut sfx {
+                        sfx.reset(&sim);
+                    }
+                    screen = ScreenState::Playing;
+                    accumulator = 0.0;
+                }
+            }
+            if is_key_pressed(KeyCode::E) {
+                if let Some(entry) = manifest.levels.get(menu_selected) {
+                    let path = entry.path(&levels_dir());
+                    match LevelEditor::load(&path) {
+                        Ok(model) => {
+                            let bounds = model.level.world.bounds;
+                            let span_x = (bounds.max.x - bounds.min.x).max(1.0);
+                            let span_y = (bounds.max.y - bounds.min.y).max(1.0);
+                            camera.zoom = (camera.viewport.x / span_x)
+                                .min(camera.viewport.y / span_y)
+                                .max(0.05)
+                                * 0.85;
+                            camera.center = camera.clamped_center(vec2(
+                                (bounds.min.x + bounds.max.x) * 0.5,
+                                (bounds.min.y + bounds.max.y) * 0.5,
+                            ));
+                            editor = Some(editor_ui::EditorUi::new(model));
+                            screen = ScreenState::Editor;
+                        }
+                        Err(error) => {
+                            eprintln!(
+                                "sky-view: failed to open editor {}: {error}",
+                                path.display()
+                            );
+                        }
+                    }
+                }
             }
             if is_key_pressed(KeyCode::S) {
                 screen = ScreenState::Settings;
                 settings_row = 0;
             }
             draw::draw_frame(&level, &sim, &camera, &flags, false, &mut lighting);
-            draw::draw_overlay(OverlayKind::Menu, &sim, &camera);
+            draw::draw_level_menu(&manifest.levels, menu_selected, &camera);
             next_frame().await;
             apply_frame_cap(frame_started, settings.fps_cap.limit());
             continue;
@@ -240,6 +314,68 @@ async fn run() -> Result<(), String> {
 
             draw::draw_frame(&level, &sim, &camera, &flags, false, &mut lighting);
             draw::draw_settings(&settings, settings_row, &camera);
+            next_frame().await;
+            apply_frame_cap(frame_started, settings.fps_cap.limit());
+            continue;
+        }
+
+        if screen == ScreenState::Editor {
+            let command = match editor.as_mut() {
+                Some(ui) => ui.update(&camera),
+                None => {
+                    screen = ScreenState::Menu;
+                    editor_ui::EditorCommand::None
+                }
+            };
+
+            match command {
+                editor_ui::EditorCommand::Save => {
+                    if let Some(ui) = editor.as_mut() {
+                        match ui.editor.save() {
+                            Ok(()) => ui.status = format!("Saved: {}", ui.editor.path.display()),
+                            Err(error) => ui.status = format!("Save failed: {error}"),
+                        }
+                    }
+                }
+                editor_ui::EditorCommand::Play => {
+                    if let Some(new_level) = editor.as_ref().map(|ui| ui.editor.level.clone()) {
+                        match new_level.validate() {
+                            Ok(()) => {
+                                let mut new_sim = Sim::new(&new_level, DEFAULT_DT);
+                                new_sim.step();
+                                lighting =
+                                    lighting::Lighting::new(&new_level, new_sim.static_world());
+                                level = new_level;
+                                sim = new_sim;
+                                camera.zoom = gameplay_zoom;
+                                camera.snap_to(sim_world(sim.player().pos));
+                                ticks_done = 0;
+                                replay_index = 0;
+                                held_input = InputFrame::default();
+                                active_weapon = Weapon::None;
+                                if let Some(sfx) = &mut sfx {
+                                    sfx.reset(&sim);
+                                }
+                                screen = ScreenState::Playing;
+                                accumulator = 0.0;
+                            }
+                            Err(error) => {
+                                if let Some(ui) = editor.as_mut() {
+                                    ui.status = format!("Invalid level: {error}");
+                                }
+                            }
+                        }
+                    }
+                }
+                editor_ui::EditorCommand::Menu => {
+                    screen = ScreenState::Menu;
+                }
+                editor_ui::EditorCommand::None => {}
+            }
+
+            if let Some(ui) = &editor {
+                editor_ui::draw(ui, &camera);
+            }
             next_frame().await;
             apply_frame_cap(frame_started, settings.fps_cap.limit());
             continue;
@@ -346,6 +482,27 @@ async fn run() -> Result<(), String> {
         }
     }
 
+    Ok(())
+}
+
+/// Replace the running level with the selected shared JSON file.
+fn apply_level(
+    level: &mut Level,
+    sim: &mut Sim,
+    lighting: &mut lighting::Lighting,
+    path: &std::path::Path,
+) -> Result<(), String> {
+    let new_level = Level::from_path(path)
+        .map_err(|error| format!("failed to load {}: {error}", path.display()))?;
+    new_level
+        .validate()
+        .map_err(|error| format!("invalid level {}: {error}", path.display()))?;
+
+    let mut new_sim = Sim::new(&new_level, DEFAULT_DT);
+    new_sim.step();
+    *lighting = lighting::Lighting::new(&new_level, new_sim.static_world());
+    *level = new_level;
+    *sim = new_sim;
     Ok(())
 }
 
