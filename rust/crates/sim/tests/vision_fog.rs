@@ -1,6 +1,9 @@
 use std::f32::consts::PI;
 
-use sky_sim::{with_synthetic, Level, Sim, StaticWorld, SyntheticOptions, Vec2, DEFAULT_DT};
+use sky_sim::{
+    with_synthetic, Bounds, Entity, Level, LevelWorld, Point, Sim, StaticWorld, SyntheticOptions,
+    Vec2, DEFAULT_DT,
+};
 
 const LEVEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../levels/level1.json");
 
@@ -8,6 +11,84 @@ fn level() -> Level {
     let level = Level::from_path(LEVEL).expect("level1.json should load");
     level.validate().expect("level1.json should be valid");
     level
+}
+
+fn long_platform_level() -> Level {
+    Level {
+        format: 1,
+        name: "fog_clip_test".to_string(),
+        world: LevelWorld {
+            bounds: Bounds {
+                min: Point::new(-200.0, -1000.0),
+                max: Point::new(4200.0, 1050.0),
+            },
+            kill_plane_y: 800.0,
+            gravity: 1500.0,
+        },
+        player_spawn: Point::new(250.0, 620.0),
+        entities: vec![
+            Entity::Platform {
+                name: "Stand".to_string(),
+                pos: Point::new(75.0, 664.0),
+                size: Point::new(450.0, 48.0),
+                casts_shadow: true,
+            },
+            Entity::Platform {
+                name: "Ground".to_string(),
+                pos: Point::new(2100.0, 664.0),
+                size: Point::new(3400.0, 48.0),
+                casts_shadow: true,
+            },
+        ],
+    }
+}
+
+#[test]
+fn remembered_geometry_keeps_only_the_seen_chunk() {
+    let mut sim = Sim::new(&long_platform_level(), DEFAULT_DT);
+
+    // Look right long enough to remember the near half of a very long floor.
+    sim.set_facing(0.0);
+    for _ in 0..120 {
+        sim.step();
+    }
+
+    // Look up so the floor leaves the cone and becomes a memory silhouette.
+    sim.set_facing(-PI / 2.0);
+    for _ in 0..30 {
+        sim.step();
+    }
+
+    let memory = sim.fog_memory();
+    let platform = memory
+        .entries()
+        .iter()
+        .find(|entry| entry.kind == "platform" && entry.bounds.max.x > 3000.0)
+        .expect("the long floor has a memory entry");
+    assert!(platform.seen, "the floor should be remembered");
+    assert!(!platform.visible, "the floor is outside the upward cone");
+
+    let cells: Vec<Vec2> = memory.seen_cell_centers_in(platform.bounds).collect();
+    assert!(!cells.is_empty(), "no floor cells were revealed");
+
+    let max_x = cells.iter().map(|cell| cell.x).fold(f32::MIN, f32::max);
+    let min_y = cells.iter().map(|cell| cell.y).fold(f32::MAX, f32::min);
+    let max_y = cells.iter().map(|cell| cell.y).fold(f32::MIN, f32::max);
+
+    let far = Vec2::new(platform.bounds.max.x - 8.0, platform.bounds.center().y);
+    assert!(
+        max_x < far.x - 100.0,
+        "the unseen far edge leaked into memory: {max_x} vs {}",
+        far.x
+    );
+    assert!(
+        memory.remembered_entry_at(far).is_none(),
+        "a point that was never seen must stay unknown"
+    );
+    assert!(
+        max_y - min_y > 20.0,
+        "the platform was remembered as its top surface only ({min_y}..{max_y})"
+    );
 }
 
 #[test]

@@ -16,7 +16,7 @@ use std::mem;
 use glam::Vec2;
 use serde::Serialize;
 
-use crate::geometry::Rect;
+use crate::geometry::{ray_rect_t, Rect};
 use crate::level::{Entity, Level};
 use crate::spatial::{SpatialGrid, DEFAULT_CELL_SIZE};
 use crate::vision::Vision;
@@ -61,9 +61,18 @@ pub struct MemoryEntry {
     pub seen: bool,
     pub visible: bool,
     pub last_seen_bounds: Option<Rect>,
+    /// Moving entries leave their original spatial-grid cell, so the renderer
+    /// cannot find them through the static grid alone.
+    pub dynamic: bool,
 }
 
 impl MemoryEntry {
+    /// The object was seen before and is outside the current cone, so the
+    /// renderer should draw it as a pale memory silhouette.
+    pub fn remembered(&self) -> bool {
+        self.present && self.seen && !self.visible
+    }
+
     fn from_entity(id: u64, entity: &Entity) -> Option<Self> {
         let (kind, anchor, bounds, samples, blocking, unique, permanent) = match entity {
             Entity::Platform { pos, size, .. } => {
@@ -150,6 +159,7 @@ impl MemoryEntry {
             seen: false,
             visible: false,
             last_seen_bounds: None,
+            dynamic: matches!(entity, Entity::Spider { .. }),
         })
     }
 }
@@ -204,6 +214,7 @@ fn corner_samples(rect: &Rect) -> Vec<Vec2> {
 pub struct FogMemory {
     entries: Vec<MemoryEntry>,
     grid: SpatialGrid,
+    dynamic_indices: Vec<u32>,
     seen: SeenGrid,
     stats: MemoryStats,
     candidates: Vec<u32>,
@@ -220,6 +231,12 @@ impl FogMemory {
 
         let rects: Vec<Rect> = entries.iter().map(|entry| entry.bounds).collect();
         let grid = SpatialGrid::build(&rects, DEFAULT_CELL_SIZE);
+        let dynamic_indices: Vec<u32> = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.dynamic)
+            .map(|(index, _)| index as u32)
+            .collect();
 
         let seen_bounds = Rect::new(
             point(level.world.bounds.min) - Vec2::splat(SEEN_MARGIN),
@@ -230,6 +247,7 @@ impl FogMemory {
         Self {
             entries,
             grid,
+            dynamic_indices,
             seen,
             stats: MemoryStats::default(),
             candidates: Vec::new(),
@@ -259,6 +277,43 @@ impl FogMemory {
     /// needs to walk the whole grid.
     pub fn seen_cell_centers(&self) -> impl Iterator<Item = Vec2> + '_ {
         self.seen.centers()
+    }
+
+    /// World-space centers of revealed cells whose centers fall inside `rect`.
+    ///
+    /// The renderer clips remembered silhouettes to these cells so a perceived
+    /// corner never reveals the whole object.
+    pub fn seen_cell_centers_in(&self, rect: Rect) -> impl Iterator<Item = Vec2> + '_ {
+        self.seen.centers_in(rect)
+    }
+
+    /// Latest remembered entry covering an already seen `point`. Entries are
+    /// checked in reverse creation order so the same overlapping object wins
+    /// as in the Godot layer.
+    pub fn remembered_entry_at(&self, point: Vec2) -> Option<&MemoryEntry> {
+        if !self.seen.is_seen(point) {
+            return None;
+        }
+
+        if let Some(items) = self.grid.point_items(point) {
+            for &index in items.iter().rev() {
+                let entry = &self.entries[index as usize];
+                if !entry.dynamic && entry.remembered() && entry.bounds.contains_point(point) {
+                    return Some(entry);
+                }
+            }
+        }
+
+        // Moving entries are checked separately: their bounds may no longer
+        // overlap the spatial-grid cell where they were created.
+        for &index in self.dynamic_indices.iter().rev() {
+            let entry = &self.entries[index as usize];
+            if entry.remembered() && entry.bounds.contains_point(point) {
+                return Some(entry);
+            }
+        }
+
+        None
     }
 
     pub fn set_present(&mut self, id: u64, present: bool) {
@@ -381,6 +436,23 @@ impl FogMemory {
 }
 
 fn point_visible(origin: Vec2, vision: &Vision, point: Vec2) -> bool {
+    point_visible_excluding(origin, vision, point, None)
+}
+
+/// Visibility check that can ignore the object's own body.
+///
+/// Godot's memory reveal excludes the colliders of the object being
+/// remembered, so a platform is stored as the visible chunk rather than only
+/// its top surface. Rust only has the ray distances of the whole world, so we
+/// approximate the exclusion: if the first wall is at (or beyond) the point
+/// where the ray enters the object's own bounds, that wall is the object
+/// itself.
+fn point_visible_excluding(
+    origin: Vec2,
+    vision: &Vision,
+    point: Vec2,
+    own_bounds: Option<Rect>,
+) -> bool {
     let delta = point - origin;
     let distance = delta.length();
     if distance > vision.memory_range {
@@ -393,7 +465,20 @@ fn point_visible(origin: Vec2, vision: &Vision, point: Vec2) -> bool {
     if relative.abs() > vision.half_angle {
         return false;
     }
-    distance <= vision.distance_at(relative) + VISIBILITY_MARGIN
+
+    let wall = vision.distance_at(relative) + VISIBILITY_MARGIN;
+    if distance <= wall {
+        return true;
+    }
+
+    let Some(bounds) = own_bounds else {
+        return false;
+    };
+    let dir = delta / distance;
+    match ray_rect_t(origin, dir, distance, bounds) {
+        Some(entry_distance) => wall >= entry_distance,
+        None => false,
+    }
 }
 
 fn wrap_angle(mut angle: f32) -> f32 {
@@ -446,6 +531,19 @@ impl SeenGrid {
         self.seen
     }
 
+    fn is_seen(&self, point: Vec2) -> bool {
+        if point.x < self.bounds.min.x
+            || point.y < self.bounds.min.y
+            || point.x > self.bounds.max.x
+            || point.y > self.bounds.max.y
+        {
+            return false;
+        }
+        let col = (((point.x - self.bounds.min.x) / self.cell).floor() as usize).min(self.cols - 1);
+        let row = (((point.y - self.bounds.min.y) / self.cell).floor() as usize).min(self.rows - 1);
+        self.cells[row * self.cols + col] != 0
+    }
+
     fn centers(&self) -> impl Iterator<Item = Vec2> + '_ {
         self.cells
             .iter()
@@ -459,6 +557,47 @@ impl SeenGrid {
                     self.bounds.min.y + (row as f32 + 0.5) * self.cell,
                 )
             })
+    }
+
+    /// Revealed cell centers inside `rect`, scanned row by row so the renderer
+    /// never walks the whole level-sized grid.
+    fn centers_in(&self, rect: Rect) -> impl Iterator<Item = Vec2> + '_ {
+        let max_col = (self.cols - 1) as f32;
+        let max_row = (self.rows - 1) as f32;
+        let col0 = ((rect.min.x - self.bounds.min.x) / self.cell).floor();
+        let col1 = ((rect.max.x - self.bounds.min.x) / self.cell).floor();
+        let row0 = ((rect.min.y - self.bounds.min.y) / self.cell).floor();
+        let row1 = ((rect.max.y - self.bounds.min.y) / self.cell).floor();
+
+        let empty = col0 > col1
+            || row0 > row1
+            || col1 < 0.0
+            || row1 < 0.0
+            || col0 > max_col
+            || row0 > max_row;
+
+        let (col_start, col_end, row_start, row_end) = if empty {
+            (0, 0, 1, 0)
+        } else {
+            (
+                col0.max(0.0).min(max_col) as usize,
+                col1.max(0.0).min(max_col) as usize,
+                row0.max(0.0).min(max_row) as usize,
+                row1.max(0.0).min(max_row) as usize,
+            )
+        };
+
+        (row_start..=row_end).flat_map(move |row| {
+            (col_start..=col_end).filter_map(move |col| {
+                let index = row * self.cols + col;
+                (self.cells[index] != 0).then(|| {
+                    Vec2::new(
+                        self.bounds.min.x + (col as f32 + 0.5) * self.cell,
+                        self.bounds.min.y + (row as f32 + 0.5) * self.cell,
+                    )
+                })
+            })
+        })
     }
 
     fn mark_rect_visible(
@@ -493,7 +632,7 @@ impl SeenGrid {
                     self.bounds.min.x + (col as f32 + 0.5) * self.cell,
                     self.bounds.min.y + (row as f32 + 0.5) * self.cell,
                 );
-                if !point_visible(origin, vision, center) {
+                if !point_visible_excluding(origin, vision, center, Some(rect)) {
                     continue;
                 }
                 let index = row * self.cols + col;

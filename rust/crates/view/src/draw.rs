@@ -1517,36 +1517,42 @@ fn with_alpha(color: Color, alpha: f32) -> Color {
 // Vision, memory and player
 
 fn draw_memory(sim: &Sim, camera: &Camera) {
-    for entry in sim.fog_memory().entries() {
-        if !entry.present || !entry.seen || entry.visible {
-            continue;
-        }
+    let memory = sim.fog_memory();
+    let (view_min, view_max) = camera.visible_world();
+    let view = sky_sim::Rect::new(
+        sky_sim::Vec2::new(view_min.x, view_min.y),
+        sky_sim::Vec2::new(view_max.x, view_max.y),
+    );
+    let cell = memory.seen_cell_size() * camera.zoom;
 
-        let color = match entry.kind {
-            "platform" | "wall" | "house" | "cave" => Color::new(0.55, 0.62, 0.72, 0.16),
-            "coin" => Color::new(1.0, 0.792, 0.322, 0.22),
-            "spike" => Color::new(1.0, 0.365, 0.451, 0.22),
-            "goal" => Color::new(0.859, 0.914, 0.961, 0.22),
-            "spider" => Color::new(0.8, 0.45, 0.55, 0.22),
-            _ => Color::new(0.7, 0.75, 0.85, 0.18),
-        };
-        let center = camera.world_to_screen(vec2(entry.bounds.center().x, entry.bounds.center().y));
-        let size = entry.bounds.size() * camera.zoom;
-        draw_rectangle(
-            center.x - size.x * 0.5,
-            center.y - size.y * 0.5,
-            size.x,
-            size.y,
-            color,
-        );
-        draw_rectangle_lines(
-            center.x - size.x * 0.5,
-            center.y - size.y * 0.5,
-            size.x,
-            size.y,
-            1.0,
-            Color::new(color.r, color.g, color.b, color.a * 1.6),
-        );
+    for (center, color) in memory_cells(memory, view) {
+        let p = camera.world_to_screen(vec2(center.x, center.y));
+        draw_rectangle(p.x - cell * 0.5, p.y - cell * 0.5, cell, cell, color);
+    }
+}
+
+/// Remembered silhouettes cut to the cells the hero actually saw. Drawing the
+/// whole `entry.bounds` would reveal an entire platform as soon as one edge
+/// entered the cone, unlike the Godot memory-mask shader.
+fn memory_cells<'a>(
+    memory: &'a sky_sim::FogMemory,
+    view: sky_sim::Rect,
+) -> impl Iterator<Item = (sky_sim::Vec2, Color)> + 'a {
+    memory.seen_cell_centers_in(view).filter_map(move |center| {
+        memory
+            .remembered_entry_at(center)
+            .map(|entry| (center, memory_color(entry.kind)))
+    })
+}
+
+fn memory_color(kind: &str) -> Color {
+    match kind {
+        "platform" | "wall" | "house" | "cave" => Color::new(0.55, 0.62, 0.72, 0.16),
+        "coin" => Color::new(1.0, 0.792, 0.322, 0.22),
+        "spike" => Color::new(1.0, 0.365, 0.451, 0.22),
+        "goal" => Color::new(0.859, 0.914, 0.961, 0.22),
+        "spider" => Color::new(0.8, 0.45, 0.55, 0.22),
+        _ => Color::new(0.7, 0.75, 0.85, 0.18),
     }
 }
 
@@ -2014,6 +2020,72 @@ impl Lcg {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sky_sim::{Bounds, Entity, LevelWorld, Point, DEFAULT_DT};
+    use std::f32::consts::PI;
+
+    fn long_platform_level() -> Level {
+        Level {
+            format: 1,
+            name: "memory_clip_test".to_string(),
+            world: LevelWorld {
+                bounds: Bounds {
+                    min: Point::new(-200.0, -1000.0),
+                    max: Point::new(4200.0, 1050.0),
+                },
+                kill_plane_y: 800.0,
+                gravity: 1500.0,
+            },
+            player_spawn: Point::new(250.0, 620.0),
+            entities: vec![
+                Entity::Platform {
+                    name: "Stand".to_string(),
+                    pos: Point::new(75.0, 664.0),
+                    size: Point::new(450.0, 48.0),
+                    casts_shadow: true,
+                },
+                Entity::Platform {
+                    name: "Ground".to_string(),
+                    pos: Point::new(2100.0, 664.0),
+                    size: Point::new(3400.0, 48.0),
+                    casts_shadow: true,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn remembered_silhouettes_are_clipped_to_seen_cells() {
+        let mut sim = Sim::new(&long_platform_level(), DEFAULT_DT);
+        sim.set_facing(0.0);
+        for _ in 0..120 {
+            sim.step();
+        }
+        sim.set_facing(-PI / 2.0);
+        for _ in 0..30 {
+            sim.step();
+        }
+
+        let memory = sim.fog_memory();
+        let platform = memory
+            .entries()
+            .iter()
+            .find(|entry| {
+                entry.kind == "platform"
+                    && entry.bounds.max.x > 3000.0
+                    && entry.seen
+                    && !entry.visible
+            })
+            .expect("the long floor is remembered after looking away");
+
+        let cells: Vec<_> = memory_cells(memory, platform.bounds).collect();
+        assert!(!cells.is_empty(), "the seen floor chunk should be drawn");
+
+        let far_x = platform.bounds.max.x - 8.0;
+        assert!(
+            cells.iter().all(|(center, _)| center.x < far_x - 100.0),
+            "the unseen far edge must not appear in memory"
+        );
+    }
 
     #[test]
     fn the_moon_in_the_sky_is_cold_not_a_warm_sun() {

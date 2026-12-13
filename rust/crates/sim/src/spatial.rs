@@ -55,6 +55,12 @@ impl SpatialGrid {
     pub(crate) fn cell_items(&self, x: i32, y: i32) -> Option<&[u32]> {
         self.cells.get(&(x, y)).map(Vec::as_slice)
     }
+
+    /// Entries whose bounding cells cover `p`, in creation order.
+    pub fn point_items(&self, p: Vec2) -> Option<&[u32]> {
+        let (x, y) = cell_coord(p, self.cell);
+        self.cell_items(x, y)
+    }
 }
 
 pub fn cell_coord(p: Vec2, cell: f32) -> (i32, i32) {
