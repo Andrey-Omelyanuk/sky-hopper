@@ -6,7 +6,8 @@ at runtime. It describes the valley, its two cities, the races, the creatures,
 the relations and the open questions.
 
 ## Boundaries
-- Does: races, places, bestiary, relations, timeline, glossary, open questions.
+- Does: races, places, bestiary, items (weapons, clothing, tools), relations,
+  timeline, glossary, open questions.
 - Does not: change gameplay, scenes, levels, Rust simulation or tests.
 - Does not: override `levels/AGENTS.md` or the root `AGENTS.md`.
 - Does not: read `levels/*.json` or mirror level coordinates. Gameplay facts

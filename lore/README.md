@@ -74,9 +74,23 @@
 | [bestiary/snakes.md](bestiary/snakes.md) | Печные змеи у жаровен и кузниц. |
 | [bestiary/cave-worms.md](bestiary/cave-worms.md) | Глубинные черви, То, Что Точит. |
 
+### Снаряжение
+
+| Страница | Что там |
+| --- | --- |
+| [items/courier-cloak.md](items/courier-cloak.md) | Плащ бегуна: красный шарф, карманы, просмолённая ткань. |
+| [items/courier-boots.md](items/courier-boots.md) | Сапоги бегуна: тихая подошва, войлок, ремонт на ходу. |
+| [items/courier-lamp.md](items/courier-lamp.md) | Лампа курьера: факел-фонарь, козырёк и конус света. |
+| [items/signal-lantern.md](items/signal-lantern.md) | Луч-фонарь: гномий сигнальный луч; в игре — лазер. `предложение`. |
+| [items/fire-pot.md](items/fire-pot.md) | Огненный горшок: глиняный горшок с огнём; в игре — фаербол. `предложение`. |
+
+Одежда народов описана в их статьях; здесь — снаряжение бегуна и оружие,
+которое он носит в Глубину.
+
 ## Как добавить страницу
 
-1. Выбери тип и папку: `places/`, `races/` или `bestiary/`.
+1. Выбери тип и папку: `places/`, `races/`, `bestiary/` или `items/`.
+   В `items/` живут оружие, одежда и инструменты.
 2. Создай файл `kebab-case.md` по каркасу из [FORMAT.md](FORMAT.md).
 3. Добавь имя в [glossary.md](glossary.md).
 4. Если появились отношения с народом — обнови [relations.md](relations.md).
