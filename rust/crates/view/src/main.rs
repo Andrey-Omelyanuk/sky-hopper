@@ -117,6 +117,7 @@ async fn run() -> Result<(), String> {
     camera.snap_to(sim_world(sim.player().pos));
 
     let mut flags = SceneFlags {
+        torch: true,
         vision: args.show_vision && settings.vision,
         memory: args.show_memory && settings.memory,
         seen_grid: args.show_seen_grid,
@@ -215,6 +216,8 @@ async fn run() -> Result<(), String> {
                     screen = ScreenState::Menu;
                 }
                 ScreenState::Editor => {
+                    camera.zoom = gameplay_zoom;
+                    camera.snap_to(sim_world(sim.player().pos));
                     screen = ScreenState::Menu;
                 }
                 ScreenState::Playing => {
@@ -321,7 +324,7 @@ async fn run() -> Result<(), String> {
 
         if screen == ScreenState::Editor {
             let command = match editor.as_mut() {
-                Some(ui) => ui.update(&camera),
+                Some(ui) => ui.update(&mut camera),
                 None => {
                     screen = ScreenState::Menu;
                     editor_ui::EditorCommand::None
@@ -368,6 +371,8 @@ async fn run() -> Result<(), String> {
                     }
                 }
                 editor_ui::EditorCommand::Menu => {
+                    camera.zoom = gameplay_zoom;
+                    camera.snap_to(sim_world(sim.player().pos));
                     screen = ScreenState::Menu;
                 }
                 editor_ui::EditorCommand::None => {}
@@ -392,6 +397,9 @@ async fn run() -> Result<(), String> {
                 sfx.reset(&sim);
             }
             camera.snap_to(sim_world(sim.player().pos));
+        }
+        if is_key_pressed(KeyCode::T) {
+            flags.torch = !flags.torch;
         }
         if is_key_pressed(KeyCode::F) {
             flags.vision = !flags.vision;

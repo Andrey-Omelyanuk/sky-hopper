@@ -19,7 +19,6 @@ use macroquad::miniquad::{
 };
 use macroquad::prelude::*;
 use macroquad::window::screen_dpi_scale;
-use sky_sim::gameplay::FIREBALL_EXPLOSION_RADIUS;
 use sky_sim::level::Entity;
 use sky_sim::vision::{HALF_ANGLE, VISION_RANGE};
 use sky_sim::{Level, Sim, StaticWorld};
@@ -54,6 +53,15 @@ const EDGE_SOFTNESS: f32 = 0.45;
 /// Base world-space softness of shadow edges; grows with distance in the shader.
 const TORCH_SOFTNESS: f32 = 4.0;
 const POINT_SOFTNESS: f32 = 6.0;
+/// The flying fireball is a moving light source that should reveal the ground
+/// around it; the flash is wider and brighter still.
+const FIREBALL_LIGHT_RADIUS: f32 = 230.0;
+const FIREBALL_LIGHT_ENERGY: f32 = 1.35;
+const FIREBALL_FLASH_RADIUS: f32 = 320.0;
+const FIREBALL_FLASH_ENERGY: f32 = 2.4;
+/// World-space fade-out at the max view distance, so the cone does not end
+/// with a hard circular cut when no wall stops the rays.
+const VISION_FEATHER: f32 = 80.0;
 const VIGNETTE_STRENGTH: f32 = 0.42;
 
 const VERTEX: &str = r#"#version 100
@@ -239,6 +247,7 @@ uniform float edge_softness;
 #define PI 3.141592653589793
 #define TAU 6.283185307179586
 #define VISION_RANGE __VISION_RANGE__
+#define VISION_FEATHER __VISION_FEATHER__
 #define RAYS 256.0
 #define LIGHT_DATA_WIDTH 2304.0
 
@@ -271,7 +280,10 @@ void main() {
     if (active > 0.5 && abs(rel) <= half_angle) {
         float wall = ray_distance(rel, half_angle);
         float edge = 1.0 - smoothstep(half_angle * (1.0 - edge_softness), half_angle, abs(rel));
-        float radial = 1.0 - smoothstep(wall, wall + 6.0, dist);
+        // A ray that reached the view cap fades out gently; a real wall keeps
+        // the tight shadow edge so platform silhouettes stay crisp.
+        float feather = wall >= VISION_RANGE - 0.5 ? VISION_FEATHER : 6.0;
+        float radial = 1.0 - smoothstep(wall, wall + feather, dist);
         visibility = max(visibility, min(edge, radial));
     }
 
@@ -358,7 +370,9 @@ impl Lighting {
         let world_fragment = WORLD_FRAGMENT
             .replace("__HALF_ANGLE__", &glsl_float(HALF_ANGLE))
             .replace("__VISION_RANGE__", &glsl_float(VISION_RANGE));
-        let mask_fragment = MASK_FRAGMENT.replace("__VISION_RANGE__", &glsl_float(VISION_RANGE));
+        let mask_fragment = MASK_FRAGMENT
+            .replace("__VISION_RANGE__", &glsl_float(VISION_RANGE))
+            .replace("__VISION_FEATHER__", &glsl_float(VISION_FEATHER));
         let world = load_material(
             ShaderSource::Glsl {
                 vertex: VERTEX,
@@ -520,7 +534,14 @@ impl Lighting {
     }
 
     /// Rebuild the data texture and activate the world material.
-    pub fn begin_world(&mut self, sim: &Sim, camera: &Camera, dynamic_lights: bool) {
+    pub fn begin_world(
+        &mut self,
+        sim: &Sim,
+        camera: &Camera,
+        dynamic_lights: bool,
+        torch_on: bool,
+        moon_light: f32,
+    ) {
         self.prepare(sim, dynamic_lights);
 
         let Some(material) = &self.world else {
@@ -531,8 +552,8 @@ impl Lighting {
         material.set_uniform("viewport", camera.viewport);
         material.set_uniform("camera_center", camera.center);
         material.set_uniform("camera_zoom", camera.zoom);
-        material.set_uniform("ambient_sky", AMBIENT_SKY);
-        material.set_uniform("ambient_ground", AMBIENT_GROUND);
+        material.set_uniform("ambient_sky", AMBIENT_SKY * moon_light);
+        material.set_uniform("ambient_ground", AMBIENT_GROUND * moon_light);
         material.set_uniform("level_min_y", self.ambient_min_y);
         material.set_uniform("level_max_y", self.ambient_max_y);
         material.set_uniform("cave_ambient", CAVE_AMBIENT);
@@ -540,12 +561,13 @@ impl Lighting {
         material.set_uniform_array("cave_rects", &self.cave_rects);
 
         let player = sim.player();
+        let torch_on = torch_on && player.alive;
         let time = sim.tick() as f32 / 60.0;
         let flicker = 1.0
             + 0.055 * (time * 9.0).sin()
             + 0.030 * (time * 17.0 + 1.3).sin()
             + 0.018 * (time * 33.0 + 0.7).sin();
-        material.set_uniform("torch_active", if player.alive { 1.0f32 } else { 0.0f32 });
+        material.set_uniform("torch_active", if torch_on { 1.0f32 } else { 0.0f32 });
         material.set_uniform("torch_origin", vec2(player.pos.x, player.pos.y));
         material.set_uniform("torch_facing", player.facing);
         material.set_uniform(
@@ -712,20 +734,12 @@ impl Lighting {
             let world = sim.static_world();
             let mut dynamic: Vec<PointLight> = Vec::new();
             for fireball in sim.gameplay().fireballs() {
-                let (radius, energy, color) = if fireball.exploded {
-                    let fade = fireball.explosion_fade();
-                    (
-                        FIREBALL_EXPLOSION_RADIUS * 3.0,
-                        1.4 * fade,
-                        Vec3::new(1.0, 0.55, 0.25),
-                    )
+                let fade = if fireball.exploded {
+                    fireball.explosion_fade()
                 } else {
-                    (
-                        FIREBALL_EXPLOSION_RADIUS * 2.2,
-                        0.7,
-                        Vec3::new(1.0, 0.62, 0.30),
-                    )
+                    1.0
                 };
+                let (radius, energy, color) = fireball_light(fireball.exploded, fade);
                 if energy > 0.01 {
                     dynamic.push(PointLight {
                         pos: vec2(fireball.pos.x, fireball.pos.y),
@@ -858,6 +872,23 @@ fn glsl_float(value: f32) -> String {
     format!("{value:?}")
 }
 
+/// Radius, energy and colour of the fireball's dynamic light.
+fn fireball_light(exploded: bool, fade: f32) -> (f32, f32, Vec3) {
+    if exploded {
+        (
+            FIREBALL_FLASH_RADIUS,
+            FIREBALL_FLASH_ENERGY * fade,
+            Vec3::new(1.0, 0.55, 0.25),
+        )
+    } else {
+        (
+            FIREBALL_LIGHT_RADIUS,
+            FIREBALL_LIGHT_ENERGY,
+            Vec3::new(1.0, 0.62, 0.30),
+        )
+    }
+}
+
 fn pack_distance(image: &mut Image, index: usize, distance: f32) {
     let normalized = (distance / VISION_RANGE).clamp(0.0, 1.0);
     let value = (normalized * 65535.0).round() as u32;
@@ -970,6 +1001,26 @@ mod tests {
                 "packed {distance} became {decoded}"
             );
         }
+    }
+
+    #[test]
+    fn fireball_lights_the_ground_around_it() {
+        let (flight_radius, flight_energy, _) = fireball_light(false, 1.0);
+        assert!(
+            flight_radius >= 200.0,
+            "flying fireball light should reach the ground: {flight_radius}"
+        );
+        assert!(
+            flight_energy >= 1.2,
+            "flying fireball should be brighter than before: {flight_energy}"
+        );
+
+        let (flash_radius, flash_energy, _) = fireball_light(true, 1.0);
+        assert!(flash_radius > flight_radius);
+        assert!(flash_energy > flight_energy);
+
+        let (_, faded_energy, _) = fireball_light(true, 0.25);
+        assert!(faded_energy < flash_energy);
     }
 
     #[test]

@@ -74,6 +74,16 @@ impl Camera {
         (screen - self.viewport * 0.5) / self.zoom + self.center
     }
 
+    /// Zoom while keeping the world point under `screen` fixed, then re-clamp
+    /// the center to the level limits.
+    pub fn zoom_at(&mut self, screen: Vec2, factor: f32, min_zoom: f32, max_zoom: f32) {
+        let anchor = self.screen_to_world(screen);
+        self.zoom = (self.zoom * factor).clamp(min_zoom, max_zoom);
+        let moved = self.screen_to_world(screen);
+        self.center += anchor - moved;
+        self.center = self.clamped_center(self.center);
+    }
+
     /// World-space rectangle currently visible through the camera.
     pub fn visible_world(&self) -> (Vec2, Vec2) {
         let half = self.viewport * 0.5 / self.zoom;
@@ -151,6 +161,20 @@ mod tests {
         let world = vec2(1234.5, 567.25);
         let round_trip = camera.screen_to_world(camera.world_to_screen(world));
         assert!((round_trip - world).length() < 0.001);
+    }
+
+    #[test]
+    fn zoom_keeps_the_anchor_under_the_cursor() {
+        let mut camera = camera();
+        camera.snap_to(vec2(1200.0, 550.0));
+        let cursor = vec2(900.0, 180.0);
+        let before = camera.screen_to_world(cursor);
+
+        camera.zoom_at(cursor, 1.8, 0.05, 8.0);
+        let after = camera.screen_to_world(cursor);
+
+        assert!((after - before).length() < 0.01, "{before:?} -> {after:?}");
+        assert!((camera.zoom - 1.98).abs() < 0.001);
     }
 
     #[test]

@@ -36,6 +36,10 @@ pub struct EditorUi {
     drag: Option<Drag>,
 }
 
+const MIN_ZOOM: f32 = 0.05;
+const MAX_ZOOM: f32 = 8.0;
+const ZOOM_STEP: f32 = 1.2;
+
 impl EditorUi {
     pub fn new(editor: LevelEditor) -> Self {
         Self {
@@ -46,10 +50,28 @@ impl EditorUi {
         }
     }
 
-    pub fn update(&mut self, camera: &Camera) -> EditorCommand {
+    pub fn update(&mut self, camera: &mut Camera) -> EditorCommand {
         if is_key_pressed(KeyCode::Escape) {
             return EditorCommand::Menu;
         }
+        let center = camera.viewport * 0.5;
+        let (_, wheel_y) = mouse_wheel();
+        if wheel_y.abs() > f32::EPSILON {
+            let (mouse_x, mouse_y) = mouse_position();
+            camera.zoom_at(
+                vec2(mouse_x, mouse_y),
+                ZOOM_STEP.powf(wheel_y),
+                MIN_ZOOM,
+                MAX_ZOOM,
+            );
+        }
+        if is_key_pressed(KeyCode::Equal) || is_key_pressed(KeyCode::KpAdd) {
+            camera.zoom_at(center, ZOOM_STEP, MIN_ZOOM, MAX_ZOOM);
+        }
+        if is_key_pressed(KeyCode::Minus) || is_key_pressed(KeyCode::KpSubtract) {
+            camera.zoom_at(center, 1.0 / ZOOM_STEP, MIN_ZOOM, MAX_ZOOM);
+        }
+
         if is_key_pressed(KeyCode::S) {
             return EditorCommand::Save;
         }
@@ -230,7 +252,7 @@ pub fn draw(ui: &EditorUi, camera: &Camera) {
     }
 
     draw_text(
-        "S save · Enter play · Esc menu · 1-4 palette",
+        "S save · Enter play · Esc menu · 1-4 palette · wheel/+/- zoom",
         16.0 * scale,
         screen_height() - 40.0 * scale,
         17.0 * scale,

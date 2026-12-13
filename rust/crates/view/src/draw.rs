@@ -35,8 +35,16 @@ const SPIDER_EYE: Color = Color::new(1.0, 0.365, 0.451, 1.0);
 /// Visibility halo radius from `Vision.get_self_radius()`: 520 * 0.06.
 const SELF_RADIUS: f32 = 31.2;
 const TORCH_COLOR: Color = Color::new(1.0, 0.78, 0.52, 1.0);
+const MOON_RADIUS: f32 = 36.0;
+/// Clouds cross the sky in design pixels per second.
+const CLOUD_DRIFT: f32 = 26.0;
+/// Angular softness shared with the FOV overlay, so clouds fade at the cone edge.
+const CONE_EDGE_SOFTNESS: f32 = 0.45;
+/// How much a fully cloud-covered moon dims the ambient scene.
+const MOON_COVER_DARKNESS: f32 = 0.95;
 
 pub struct SceneFlags {
+    pub torch: bool,
     pub vision: bool,
     pub memory: bool,
     pub seen_grid: bool,
@@ -70,9 +78,13 @@ pub fn draw_frame(
     hud: bool,
     lighting: &mut Lighting,
 ) {
-    draw_sky(camera);
+    let time = sim.elapsed() as f32;
+    let puffs = cloud_puffs(camera, screen_width(), time);
+    let occlusion = moon_occlusion(camera, &puffs);
+    let moon_light = moon_light_factor(occlusion);
+    draw_sky(camera, moon_light);
 
-    lighting.begin_world(sim, camera, flags.dynamic_lights);
+    lighting.begin_world(sim, camera, flags.dynamic_lights, flags.torch, moon_light);
     draw_world(level, sim, camera);
     lighting.end_world();
 
@@ -95,11 +107,24 @@ pub fn draw_frame(
     // The moon is a sky object: draw it after the screen-space FOV mask so a
     // low platform's 2D ray shadow does not hide it. The cone check inside
     // `draw_moon` still keeps it hidden outside the vision cone.
-    draw_moon(level, camera, sim);
+    draw_moon(level, camera, sim, moon_light);
+    let player = sim.player();
+    let player_pos = vec2(player.pos.x, player.pos.y);
+    if player.alive && !in_cave(level, player_pos) {
+        // Clouds are sky objects too: draw them after the mask so the finite
+        // view range does not hide the moon behind them. The cone check keeps
+        // them out of the dark area when the FOV overlay is on.
+        let cone = if flags.vision {
+            Some((camera.world_to_screen(player_pos), player.facing))
+        } else {
+            None
+        };
+        draw_clouds(&puffs, cone);
+    }
     if flags.memory {
         draw_memory(sim, camera);
     }
-    draw_player(sim, camera);
+    draw_player(sim, camera, flags.torch);
     draw_weapons(sim, camera);
     if flags.vignette {
         lighting.draw_vignette();
@@ -314,11 +339,11 @@ fn draw_centered(text: &str, y: f32, size: f32, color: Color) {
 // ---------------------------------------------------------------------------
 // Background
 
-fn draw_sky(camera: &Camera) {
+fn draw_sky(camera: &Camera, moon_light: f32) {
     let width = screen_width();
     let height = screen_height();
-    let top = Color::new(0.031, 0.055, 0.11, 1.0);
-    let bottom = Color::new(0.251, 0.376, 0.478, 1.0);
+    let top = dim(Color::new(0.031, 0.055, 0.11, 1.0), moon_light);
+    let bottom = dim(Color::new(0.251, 0.376, 0.478, 1.0), moon_light);
     let bands = 40;
     for i in 0..bands {
         let t = (i as f32 + 0.5) / bands as f32;
@@ -337,13 +362,21 @@ fn draw_sky(camera: &Camera) {
     for _ in 0..70 {
         let x = rng.range(0.0, width);
         let y = rng.range(0.0, height * 0.55);
-        let alpha = rng.range(0.12, 0.6);
+        let alpha = rng.range(0.12, 0.6) * moon_light;
         let radius = rng.range(0.7, 1.8) * ui;
         draw_circle(x, y, radius, Color::new(0.9, 0.95, 1.0, alpha));
     }
 
-    draw_hills(camera, width, height);
-    draw_clouds(camera, width);
+    draw_hills(camera, width, height, moon_light);
+}
+
+fn dim(color: Color, factor: f32) -> Color {
+    Color::new(
+        color.r * factor,
+        color.g * factor,
+        color.b * factor,
+        color.a,
+    )
 }
 
 fn moon_center(camera: &Camera) -> Vec2 {
@@ -411,7 +444,7 @@ fn in_cave(level: &Level, pos: Vec2) -> bool {
     false
 }
 
-fn draw_moon(level: &Level, camera: &Camera, sim: &Sim) {
+fn draw_moon(level: &Level, camera: &Camera, sim: &Sim, moon_light: f32) {
     let player = sim.player();
     if !player.alive {
         return;
@@ -427,6 +460,7 @@ fn draw_moon(level: &Level, camera: &Camera, sim: &Sim) {
     }
 
     let ui = camera.ui_scale();
+    let halo_alpha = 0.015 * moon_light;
     for i in 0..24 {
         let t = i as f32 / 23.0;
         let radius = (150.0 - 110.0 * t) * ui;
@@ -434,14 +468,14 @@ fn draw_moon(level: &Level, camera: &Camera, sim: &Sim) {
             center.x,
             center.y,
             radius,
-            Color::new(0.55, 0.7, 1.0, 0.015),
+            Color::new(0.55, 0.7, 1.0, halo_alpha),
         );
     }
-    draw_circle(center.x, center.y, 36.0 * ui, moon_color());
+    draw_circle(center.x, center.y, MOON_RADIUS * ui, moon_color());
     draw_circle(center.x, center.y, 30.0 * ui, moon_core_color());
 }
 
-fn draw_hills(camera: &Camera, width: f32, height: f32) {
+fn draw_hills(camera: &Camera, width: f32, height: f32, moon_light: f32) {
     let ui = camera.ui_scale();
     let layers = [
         (Color::new(0.165, 0.271, 0.341, 1.0), 0.82, 34.0, 0.0, 0.15),
@@ -464,48 +498,164 @@ fn draw_hills(camera: &Camera, width: f32, height: f32) {
         }
         points.push(vec2(width, height));
         points.push(vec2(0.0, height));
-        fill_poly(&points, color);
+        fill_poly(&points, dim(color, moon_light));
     }
 }
 
-fn draw_clouds(camera: &Camera, width: f32) {
+#[derive(Clone, Copy)]
+struct CloudPuff {
+    center: Vec2,
+    radius: f32,
+}
+
+/// Screen-space cloud puffs. They drift with the simulation clock and share
+/// the sky's gentle camera parallax.
+fn cloud_puffs(camera: &Camera, width: f32, time: f32) -> Vec<CloudPuff> {
     let mut rng = Lcg::new(12);
-    let color = Color::new(0.75, 0.86, 0.95, 0.15);
     let motion = 0.35;
     let ui = camera.ui_scale();
+    let mut puffs = Vec::with_capacity(7 * 6);
 
     for i in 0..7 {
-        let center = vec2(
+        let base = vec2(
             (-250.0 + i as f32 * 380.0 + rng.range(0.0, 120.0)) * ui
-                + camera.center.x * motion * camera.zoom,
-            (90.0 + rng.range(0.0, 170.0)) * ui + camera.center.y * 0.15 * camera.zoom,
+                + camera.center.x * motion * camera.zoom
+                + time * CLOUD_DRIFT * ui,
+            (100.0 + rng.range(0.0, 160.0)) * ui + camera.center.y * 0.04 * camera.zoom,
         );
-        let scale = rng.range(0.7, 1.4) * ui;
-        let center = vec2(
-            center.x.rem_euclid(width + 400.0 * ui) - 200.0 * ui,
-            center.y,
-        );
+        let scale = rng.range(1.8, 3.0) * ui;
+        let center = vec2(base.x.rem_euclid(width + 400.0 * ui) - 200.0 * ui, base.y);
 
-        draw_circle(center.x, center.y, 34.0 * scale, color);
+        puffs.push(CloudPuff {
+            center,
+            radius: 34.0 * scale,
+        });
+        puffs.push(CloudPuff {
+            center: center + vec2(32.0, 6.0) * scale,
+            radius: 26.0 * scale,
+        });
+        puffs.push(CloudPuff {
+            center: center + vec2(-30.0, 8.0) * scale,
+            radius: 22.0 * scale,
+        });
+        puffs.push(CloudPuff {
+            center: center + vec2(4.0, -14.0) * scale,
+            radius: 24.0 * scale,
+        });
+        puffs.push(CloudPuff {
+            center: center + vec2(-16.0, -20.0) * scale,
+            radius: 22.0 * scale,
+        });
+        puffs.push(CloudPuff {
+            center: center + vec2(20.0, 16.0) * scale,
+            radius: 24.0 * scale,
+        });
+    }
+
+    puffs
+}
+
+fn draw_clouds(puffs: &[CloudPuff], cone: Option<(Vec2, f32)>) {
+    let fade_top = screen_height() * 0.42;
+    let fade_bottom = screen_height() * 0.60;
+    for puff in puffs {
+        let angle_fade = match cone {
+            Some((origin, facing)) => cone_edge_fade(origin, puff.center, facing),
+            None => 1.0,
+        };
+        let vertical_fade = 1.0 - smoothstep(fade_top, fade_bottom, puff.center.y);
+        let fade = angle_fade * vertical_fade;
+        if fade <= 0.01 {
+            continue;
+        }
+
+        let radius = puff.radius;
+        // Heavy night clouds: a soft dark rim, a dense body and a faint lit
+        // top so they read as volume instead of flat discs.
         draw_circle(
-            center.x + 32.0 * scale,
-            center.y + 6.0 * scale,
-            26.0 * scale,
-            color,
+            puff.center.x,
+            puff.center.y,
+            radius * 1.12,
+            Color::new(0.05, 0.075, 0.12, 0.22 * fade),
         );
         draw_circle(
-            center.x - 30.0 * scale,
-            center.y + 8.0 * scale,
-            22.0 * scale,
-            color,
+            puff.center.x,
+            puff.center.y,
+            radius,
+            Color::new(0.10, 0.14, 0.20, 0.90 * fade),
         );
         draw_circle(
-            center.x + 4.0 * scale,
-            center.y - 14.0 * scale,
-            24.0 * scale,
-            color,
+            puff.center.x - radius * 0.18,
+            puff.center.y - radius * 0.26,
+            radius * 0.62,
+            Color::new(0.20, 0.25, 0.33, 0.20 * fade),
         );
     }
+}
+
+fn moon_occlusion(camera: &Camera, puffs: &[CloudPuff]) -> f32 {
+    let moon = moon_center(camera);
+    let radius = MOON_RADIUS * camera.ui_scale();
+    occlusion_at(moon, radius, puffs)
+}
+
+fn moon_light_factor(occlusion: f32) -> f32 {
+    (1.0 - MOON_COVER_DARKNESS * occlusion.clamp(0.0, 1.0)).clamp(0.0, 1.0)
+}
+
+/// Fraction of the moon disc covered by the union of cloud puffs. A small
+/// sample grid with soft puff edges keeps the dimming smooth as they drift.
+fn occlusion_at(moon: Vec2, radius: f32, puffs: &[CloudPuff]) -> f32 {
+    const GRID: i32 = 9;
+    let mut covered = 0.0;
+    let mut samples = 0.0;
+
+    for iy in 0..GRID {
+        for ix in 0..GRID {
+            let x = (ix as f32 + 0.5) / GRID as f32 * 2.0 - 1.0;
+            let y = (iy as f32 + 0.5) / GRID as f32 * 2.0 - 1.0;
+            if x * x + y * y > 1.0 {
+                continue;
+            }
+            let point = moon + vec2(x, y) * radius;
+            let cover = puffs
+                .iter()
+                .map(|puff| puff_coverage(*puff, point))
+                .fold(0.0, f32::max);
+            covered += cover;
+            samples += 1.0;
+        }
+    }
+
+    if samples <= 0.0 {
+        0.0
+    } else {
+        (covered / samples).clamp(0.0, 1.0)
+    }
+}
+
+fn puff_coverage(puff: CloudPuff, point: Vec2) -> f32 {
+    let distance = (point - puff.center).length();
+    let feather = puff.radius * 0.4;
+    1.0 - smoothstep(puff.radius - feather, puff.radius, distance)
+}
+
+fn cone_edge_fade(origin: Vec2, target: Vec2, facing: f32) -> f32 {
+    let delta = target - origin;
+    if delta.length_squared() < 1e-6 {
+        return 1.0;
+    }
+    let relative = wrap_angle(delta.y.atan2(delta.x) - facing).abs();
+    if relative >= HALF_ANGLE {
+        return 0.0;
+    }
+    let soft_start = HALF_ANGLE * (1.0 - CONE_EDGE_SOFTNESS);
+    1.0 - smoothstep(soft_start, HALF_ANGLE, relative)
+}
+
+fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
+    let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 // ---------------------------------------------------------------------------
@@ -630,7 +780,9 @@ fn draw_world_static(level: &Level, camera: &Camera) {
 /// Static editor view: the level geometry plus coins, spiders, drips and the
 /// player spawn. Dynamic gameplay state is not simulated in the editor.
 pub fn draw_editor_world(level: &Level, camera: &Camera) {
-    draw_sky(camera);
+    let puffs = cloud_puffs(camera, screen_width(), 0.0);
+    draw_sky(camera, 1.0);
+    draw_clouds(&puffs, None);
     draw_world_static(level, camera);
 
     for entity in &level.entities {
@@ -1626,7 +1778,7 @@ fn draw_seen_grid(sim: &Sim, camera: &Camera) {
     }
 }
 
-fn draw_player(sim: &Sim, camera: &Camera) {
+fn draw_player(sim: &Sim, camera: &Camera, torch_on: bool) {
     let player = sim.player();
     if !player.alive {
         return;
@@ -1652,14 +1804,16 @@ fn draw_player(sim: &Sim, camera: &Camera) {
     }
 
     let torch_glow = base + vec2(13.0 * flip, -2.0);
-    for i in 0..5 {
-        let t = i as f32 / 4.0;
-        draw_circle(
-            camera.world_to_screen(torch_glow).x,
-            camera.world_to_screen(torch_glow).y,
-            (26.0 - 4.0 * t) * camera.zoom,
-            Color::new(1.0, 0.55, 0.18, 0.028),
-        );
+    if torch_on {
+        for i in 0..5 {
+            let t = i as f32 / 4.0;
+            draw_circle(
+                camera.world_to_screen(torch_glow).x,
+                camera.world_to_screen(torch_glow).y,
+                (26.0 - 4.0 * t) * camera.zoom,
+                Color::new(1.0, 0.55, 0.18, 0.028),
+            );
+        }
     }
 
     fill_local(camera, base, -11.0, -15.0, 11.0, 15.0, PLAYER_BODY);
@@ -1678,33 +1832,35 @@ fn draw_player(sim: &Sim, camera: &Camera) {
     );
 
     let torch = base + vec2(13.0 * flip, -2.0);
-    fill_rect_world(
-        camera,
-        sky_sim::Vec2::new(torch.x, torch.y + 5.0),
-        sky_sim::Vec2::new(3.0, 14.0),
-        Color::new(0.361, 0.239, 0.145, 1.0),
-    );
-    fill_poly_world(
-        camera,
-        &[
-            torch + vec2(-6.0, 2.0),
-            torch + vec2(-2.0, -8.0),
-            torch + vec2(0.0, -17.0),
-            torch + vec2(2.0, -8.0),
-            torch + vec2(6.0, 2.0),
-            torch + vec2(0.0, -1.0),
-        ],
-        Color::new(1.0, 0.58, 0.22, 1.0),
-    );
-    fill_poly_world(
-        camera,
-        &[
-            torch + vec2(-3.0, 1.0),
-            torch + vec2(0.0, -10.0),
-            torch + vec2(3.0, 1.0),
-        ],
-        Color::new(1.0, 0.933, 0.6, 1.0),
-    );
+    if torch_on {
+        fill_rect_world(
+            camera,
+            sky_sim::Vec2::new(torch.x, torch.y + 5.0),
+            sky_sim::Vec2::new(3.0, 14.0),
+            Color::new(0.361, 0.239, 0.145, 1.0),
+        );
+        fill_poly_world(
+            camera,
+            &[
+                torch + vec2(-6.0, 2.0),
+                torch + vec2(-2.0, -8.0),
+                torch + vec2(0.0, -17.0),
+                torch + vec2(2.0, -8.0),
+                torch + vec2(6.0, 2.0),
+                torch + vec2(0.0, -1.0),
+            ],
+            Color::new(1.0, 0.58, 0.22, 1.0),
+        );
+        fill_poly_world(
+            camera,
+            &[
+                torch + vec2(-3.0, 1.0),
+                torch + vec2(0.0, -10.0),
+                torch + vec2(3.0, 1.0),
+            ],
+            Color::new(1.0, 0.933, 0.6, 1.0),
+        );
+    }
 }
 
 fn draw_weapons(sim: &Sim, camera: &Camera) {
@@ -1897,8 +2053,9 @@ fn draw_hud(sim: &Sim, camera: &Camera, flags: &SceneFlags) {
     y += line;
     draw_text(
         format!(
-            "zoom {:.2}  vision {}  memory {}  grid {}   F/M/G toggle",
+            "zoom {:.2}  torch {}  vision {}  memory {}  grid {}   T/F/M/G toggle",
             camera.zoom / ui,
+            on_off(flags.torch),
             on_off(flags.vision),
             on_off(flags.memory),
             on_off(flags.seen_grid)
@@ -1909,8 +2066,7 @@ fn draw_hud(sim: &Sim, camera: &Camera, flags: &SceneFlags) {
         UI_DIM,
     );
 
-    let help =
-        "A/D move · Space jump · mouse aim · E/LMB shoot · 1/2 weapon · R restart · Esc menu";
+    let help = "A/D move · Space jump · mouse aim · E/LMB shoot · 1/2 weapon · T torch · R restart · Esc menu";
     draw_text(help, x, screen_height() - 16.0 * ui, 18.0 * ui, UI_DIM);
 }
 
@@ -2127,6 +2283,55 @@ mod tests {
         assert!(
             cells.iter().all(|(center, _)| center.x < far_x - 100.0),
             "the unseen far edge must not appear in memory"
+        );
+    }
+
+    #[test]
+    fn clouds_covering_the_moon_dim_the_ambient_light() {
+        let moon = vec2(100.0, 100.0);
+        let radius = MOON_RADIUS;
+
+        let clear = [CloudPuff {
+            center: moon + vec2(radius * 6.0, 0.0),
+            radius: 48.0,
+        }];
+        assert_eq!(occlusion_at(moon, radius, &clear), 0.0);
+
+        let covered = [CloudPuff {
+            center: moon,
+            radius: 60.0,
+        }];
+        let occlusion = occlusion_at(moon, radius, &covered);
+        assert!(occlusion > 0.95, "coverage = {occlusion}");
+        assert!(
+            moon_light_factor(occlusion) < 0.1,
+            "the scene should get very dark under a cloud"
+        );
+
+        let partial = [CloudPuff {
+            center: moon + vec2(radius + 12.0, 0.0),
+            radius: 50.0,
+        }];
+        let occlusion = occlusion_at(moon, radius, &partial);
+        assert!(
+            occlusion > 0.0 && occlusion < 0.95,
+            "partial coverage = {occlusion}"
+        );
+    }
+
+    #[test]
+    fn clouds_drift_with_time() {
+        let camera = Camera::new(
+            1.1,
+            vec2(1280.0, 720.0),
+            crate::camera::Limits::GODOT_LEVEL1,
+        );
+        let start = cloud_puffs(&camera, 1280.0, 0.0);
+        let later = cloud_puffs(&camera, 1280.0, 4.0);
+        assert!(!start.is_empty());
+        assert!(
+            (later[0].center.x - start[0].center.x).abs() > 1.0,
+            "clouds should move across the sky"
         );
     }
 
