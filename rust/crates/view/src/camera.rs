@@ -80,10 +80,6 @@ impl Camera {
         (self.center - half, self.center + half)
     }
 
-    pub fn visible_radius(&self) -> f32 {
-        self.viewport.length() * 0.5 / self.zoom
-    }
-
     /// Logical-to-design scale. Macroquad reports logical pixels, which may be
     /// smaller than the framebuffer on HiDPI displays; UI sizes and
     /// screen-space decoration use this factor to stay at the Godot scale.

@@ -54,11 +54,20 @@ const SEEN_MARGIN := 128.0
 const SEEN_MAX_TEXTURE := 2048
 ## Сколько клеток одного объекта проверять за кадр при открытии его силуэта.
 const REVEAL_BUDGET := 1500
+## Сколько клеток seen-сетки проверять за одно обновление памяти. Сетка
+## накопительная, поэтому бюджет не мешает ей со временем покрыть весь конус,
+## зато стоимость одного обновления остаётся предсказуемой.
+const SEEN_SCAN_BUDGET := 6000
+## Снимки этих видов не меняются во время игры: строим их один раз и кэшируем.
+const STATIC_KINDS := [&"platform", &"house", &"cave", &"spike", &"goal"]
 
 @export var blocking_fill := Color(0.58, 0.64, 0.74, 0.15)
 @export var blocking_edge := Color(0.7, 0.76, 0.86, 0.22)
 @export var object_fill := Color(0.7, 0.75, 0.82, 0.13)
 @export var object_edge := Color(0.8, 0.85, 0.92, 0.2)
+## Как часто пересчитывать туман войны. Полный скан seen-сетки дорогой;
+## 10 Гц достаточно, чтобы силуэты появлялись без заметной задержки.
+@export var update_rate_hz := 10.0
 
 
 class MemoryEntry:
@@ -83,6 +92,13 @@ var _facing := 0.0
 var _half_angle := 0.6283185
 var _edge_softness := 0.45
 var _self_radius := 0.0
+## Кэш тригонометрии взгляда: пересчитывается раз в физический тик, а не
+## на каждую клетку seen-сетки.
+var _cos_facing := 1.0
+var _sin_facing := 0.0
+var _tan_half_angle := 0.0
+var _update_accum := 0.0
+var _scan_cursor := 0
 
 var _seen_image: Image
 var _seen_texture: ImageTexture
@@ -111,6 +127,7 @@ func _ready() -> void:
 	_reveal_query.hit_from_inside = true
 
 	_resolve_mask()
+	_update_accum = 1.0 / maxf(update_rate_hz, 1.0)
 
 
 ## Обновляем форму «окна» памяти каждый кадр: силуэты рисуются целиком,
@@ -142,7 +159,7 @@ func _process(_delta: float) -> void:
 		_material.set_shader_parameter("fov_dist", _mask.call("get_fov_distances"))
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	_resolve_player()
 	if _vision == null or not is_instance_valid(_vision):
 		return
@@ -153,6 +170,14 @@ func _physics_process(_delta: float) -> void:
 		# Мёртвый герой ничего не наблюдает, но память продолжает жить.
 		queue_redraw()
 		return
+
+	# Тяжёлая часть (скан seen-сетки и обход объектов) не обязана идти на
+	# каждом физическом тике: 10 Гц визуально незаметно, зато в разы дешевле.
+	var interval := 1.0 / maxf(update_rate_hz, 1.0)
+	_update_accum += delta
+	if _update_accum < interval:
+		return
+	_update_accum = fmod(_update_accum, interval)
 
 	_ensure_seen_grid()
 	_reveal_visible_cells()
@@ -219,6 +244,9 @@ func _read_vision() -> void:
 		_edge_softness = float(_vision.call("get_edge_softness"))
 	if _vision.has_method("get_self_radius"):
 		_self_radius = float(_vision.call("get_self_radius"))
+	_cos_facing = cos(_facing)
+	_sin_facing = sin(_facing)
+	_tan_half_angle = tan(_half_angle)
 
 
 ## Создаём накопительную маску один раз: её размер зависит от габаритов
@@ -346,40 +374,80 @@ func _reveal_visible_cells() -> void:
 	screen_world = screen_world.expand(inverse * screen_size)
 	_screen_world_rect = screen_world
 
-	var start_x := maxi(0, int(floor((screen_world.position.x - _seen_rect.position.x) / _seen_cell)))
-	var end_x := mini(_seen_size.x - 1, int(ceil((screen_world.end.x - _seen_rect.position.x) / _seen_cell)))
-	var start_y := maxi(0, int(floor((screen_world.position.y - _seen_rect.position.y) / _seen_cell)))
-	var end_y := mini(_seen_size.y - 1, int(ceil((screen_world.end.y - _seen_rect.position.y) / _seen_cell)))
+	# Сканируем только переднюю область конуса, а не весь экран: сзади
+	# герой всё равно ничего не видит. Бюджет ограничивает стоимость одного
+	# обновления, а курсор гарантирует, что за несколько обновлений область
+	# будет просмотрена целиком.
+	var scan_world := screen_world.intersection(_cone_aabb())
+	if scan_world.size.x <= 0.0 or scan_world.size.y <= 0.0:
+		return
+
+	var start_x := maxi(0, int(floor((scan_world.position.x - _seen_rect.position.x) / _seen_cell)))
+	var end_x := mini(_seen_size.x - 1, int(ceil((scan_world.end.x - _seen_rect.position.x) / _seen_cell)))
+	var start_y := maxi(0, int(floor((scan_world.position.y - _seen_rect.position.y) / _seen_cell)))
+	var end_y := mini(_seen_size.y - 1, int(ceil((scan_world.end.y - _seen_rect.position.y) / _seen_cell)))
 	if start_x > end_x or start_y > end_y:
 		return
 
-	for y in range(start_y, end_y + 1):
-		var row := y * _seen_size.x
-		for x in range(start_x, end_x + 1):
-			var index := row + x
-			if _seen_cells[index] != 0:
-				continue
+	var width := end_x - start_x + 1
+	var height := end_y - start_y + 1
+	var total := width * height
+	if total <= 0:
+		return
 
-			var point := _seen_rect.position + Vector2(
-				(float(x) + 0.5) * _seen_cell,
-				(float(y) + 0.5) * _seen_cell
-			)
-			if not _is_point_in_fov(point, fov):
-				continue
+	var budget := mini(SEEN_SCAN_BUDGET, total)
+	var start := _scan_cursor % total
+	for i in budget:
+		var local := (start + i) % total
+		var x := start_x + local % width
+		var y := start_y + int(local / width)
+		var index := y * _seen_size.x + x
+		if _seen_cells[index] != 0:
+			continue
 
-			_mark_seen(index, x, y)
+		var point := _seen_rect.position + Vector2(
+			(float(x) + 0.5) * _seen_cell,
+			(float(y) + 0.5) * _seen_cell
+		)
+		if not _is_point_in_fov(point, fov):
+			continue
+
+		_mark_seen(index, x, y)
+
+	_scan_cursor = (start + budget) % total
+
+
+## AABB сектора зрения. Берём концы дуги и те оси, которые попадают в
+## сектор, иначе верхняя/нижняя точка конуса может выпасть из прямоугольника.
+func _cone_aabb() -> Rect2:
+	var angles: Array[float] = [_facing - _half_angle, _facing + _half_angle]
+	for cardinal in [0.0, PI * 0.5, PI, PI * 1.5]:
+		if absf(angle_difference(_facing, cardinal)) <= _half_angle:
+			angles.append(cardinal)
+
+	var result := Rect2(_origin, Vector2.ZERO)
+	for angle in angles:
+		result = result.expand(_origin + Vector2(cos(angle), sin(angle)) * MAX_RANGE)
+	return result
 
 
 func _is_point_in_fov(point: Vector2, fov: PackedFloat32Array) -> bool:
 	var offset := point - _origin
-	var distance := offset.length()
-	if distance <= _self_radius + _seen_cell:
+	var near := _self_radius + _seen_cell
+	var distance_squared := offset.x * offset.x + offset.y * offset.y
+	if distance_squared <= near * near:
 		return true
 
-	var relative := angle_difference(_facing, offset.angle())
-	if absf(relative) > _half_angle:
+	# Дешёвая проверка конуса без atan2/sqrt: вращаем смещение в систему
+	# координат взгляда и сравниваем |y| с x * tan(half_angle). Для клеток
+	# вне конуса (их большинство) это две умножения и сравнение.
+	var local_x := offset.x * _cos_facing + offset.y * _sin_facing
+	var local_y := -offset.x * _sin_facing + offset.y * _cos_facing
+	if local_x <= 0.0 or absf(local_y) > local_x * _tan_half_angle:
 		return false
 
+	var distance := sqrt(distance_squared)
+	var relative := atan2(local_y, local_x)
 	var t := (relative + _half_angle) / (2.0 * _half_angle) * float(fov.size() - 1)
 	t = clampf(t, 0.0, float(fov.size() - 1))
 	var i0 := int(floor(t))
@@ -575,6 +643,22 @@ func _observe() -> void:
 
 
 func _snapshot(obj: Node2D) -> Dictionary:
+	# Статические силуэты (платформы, дом, пещера, шипы, финиш) не меняются,
+	# поэтому строим снимок один раз и храним на самом узле. Динамические
+	# объекты (монеты, пауки) по-прежнему пересобираются каждый раз.
+	var cached: Variant = null
+	if obj.has_meta("_fog_static_snapshot"):
+		cached = obj.get_meta("_fog_static_snapshot")
+	if cached is Dictionary:
+		return cached
+
+	var snapshot := _build_snapshot(obj)
+	if snapshot.get("kind", &"") in STATIC_KINDS:
+		obj.set_meta("_fog_static_snapshot", snapshot)
+	return snapshot
+
+
+func _build_snapshot(obj: Node2D) -> Dictionary:
 	if obj.has_method("get_memory_snapshot"):
 		var value: Variant = obj.call("get_memory_snapshot")
 		if value is Dictionary:

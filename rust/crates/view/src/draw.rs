@@ -12,9 +12,8 @@ use sky_sim::{Level, Sim, SpiderState, FIREBALL_EXPLOSION_RADIUS};
 
 use crate::camera::Camera;
 use crate::lighting::Lighting;
-use crate::overlay::{build_wedges, direction, wrap_angle};
+use crate::settings::Settings;
 
-const FOG: Color = Color::new(0.01, 0.015, 0.03, 1.0);
 const UI_TEXT: Color = Color::new(0.85, 0.92, 1.0, 0.85);
 const UI_DIM: Color = Color::new(0.65, 0.75, 0.9, 0.55);
 const PLATFORM_BODY: Color = Color::new(0.2, 0.255, 0.361, 1.0);
@@ -33,8 +32,6 @@ const PLAYER_SCARF_DARK: Color = Color::new(0.878, 0.353, 0.31, 1.0);
 const SPIDER_BODY: Color = Color::new(0.165, 0.129, 0.18, 1.0);
 const SPIDER_EYE: Color = Color::new(1.0, 0.365, 0.451, 1.0);
 
-const VISION_STEPS: usize = 720;
-const VISION_EDGE_SOFTNESS: f32 = 0.45;
 /// Visibility halo radius from `Vision.get_self_radius()`: 520 * 0.06.
 const SELF_RADIUS: f32 = 31.2;
 const TORCH_COLOR: Color = Color::new(1.0, 0.78, 0.52, 1.0);
@@ -43,12 +40,17 @@ pub struct SceneFlags {
     pub vision: bool,
     pub memory: bool,
     pub seen_grid: bool,
+    pub glows: bool,
+    pub vignette: bool,
+    pub contact_shadows: bool,
+    pub dynamic_lights: bool,
 }
 
 /// Which full-screen UI layer to draw on top of the world.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenState {
     Menu,
+    Settings,
     Playing,
 }
 
@@ -70,17 +72,24 @@ pub fn draw_frame(
 ) {
     draw_sky(camera);
 
-    lighting.begin_world(level, sim, camera);
+    lighting.begin_world(sim, camera, flags.dynamic_lights);
     draw_world(level, sim, camera);
     lighting.end_world();
+
+    if flags.contact_shadows {
+        draw_contact_shadows(level, sim, camera);
+    }
 
     // Drips are presentation-only water; draw them unshaded so they stay
     // visible in the dark cave. The FOV overlay still hides them outside the
     // vision cone.
     draw_drips(sim, camera);
+    if flags.glows {
+        lighting.draw_glows(camera);
+    }
 
     if flags.vision {
-        draw_vision(sim, camera);
+        lighting.draw_fog(sim, camera);
         draw_self_halo(sim, camera, lighting);
     }
     // The moon is a sky object: draw it after the screen-space FOV mask so a
@@ -92,6 +101,9 @@ pub fn draw_frame(
     }
     draw_player(sim, camera);
     draw_weapons(sim, camera);
+    if flags.vignette {
+        lighting.draw_vignette();
+    }
     if flags.seen_grid {
         draw_seen_grid(sim, camera);
     }
@@ -130,7 +142,7 @@ fn draw_menu(sim: &Sim, camera: &Camera) {
         Color::new(0.02, 0.031, 0.059, 0.62),
     );
 
-    let py = draw_panel(ui, 560.0, 400.0);
+    let py = draw_panel(ui, 560.0, 450.0);
     let mut y = py + 70.0 * ui;
 
     draw_centered("SKY HOPPER", y, 58.0 * ui, Color::new(1.0, 0.459, 0.4, 1.0));
@@ -159,12 +171,65 @@ fn draw_menu(sim: &Sim, camera: &Camera) {
         22.0 * ui,
         Color::new(1.0, 0.792, 0.6, 1.0),
     );
-    y += 32.0 * ui;
+    y += 30.0 * ui;
+    draw_centered(
+        "S - settings",
+        y,
+        20.0 * ui,
+        Color::new(0.741, 0.851, 0.949, 0.85),
+    );
+    y += 28.0 * ui;
     draw_centered(
         "Esc - quit",
         y,
         18.0 * ui,
         Color::new(0.741, 0.851, 0.949, 0.6),
+    );
+}
+
+pub fn draw_settings(settings: &Settings, selected: usize, camera: &Camera) {
+    let ui = camera.ui_scale();
+    draw_rectangle(
+        0.0,
+        0.0,
+        screen_width(),
+        screen_height(),
+        Color::new(0.02, 0.031, 0.059, 0.72),
+    );
+
+    let py = draw_panel(ui, 620.0, 470.0);
+    let mut y = py + 56.0 * ui;
+    draw_centered("SETTINGS", y, 44.0 * ui, Color::new(1.0, 0.459, 0.4, 1.0));
+    y += 52.0 * ui;
+
+    let rows = [
+        format!("Frame rate: < {} >", settings.fps_cap.label()),
+        format!("Quality: < {} >", settings.quality.label()),
+        format!("Vision cone: < {} >", on_off(settings.vision)),
+        format!("Fog memory: < {} >", on_off(settings.memory)),
+        format!("Fullscreen: < {} >", on_off(settings.fullscreen)),
+        "Back".to_string(),
+    ];
+
+    for (index, row) in rows.iter().enumerate() {
+        let selected_row = index == selected;
+        let prefix = if selected_row { "> " } else { "  " };
+        let color = if selected_row {
+            Color::new(1.0, 0.792, 0.6, 1.0)
+        } else {
+            UI_TEXT
+        };
+        let size = if selected_row { 23.0 } else { 21.0 } * ui;
+        draw_centered(&format!("{prefix}{row}"), y, size, color);
+        y += 38.0 * ui;
+    }
+
+    y += 12.0 * ui;
+    draw_centered(
+        "Up/Down select   Left/Right change   Esc back",
+        y,
+        17.0 * ui,
+        UI_DIM,
     );
 }
 
@@ -321,6 +386,16 @@ fn point_in_cone(player_screen: Vec2, target_screen: Vec2, facing: f32, half_ang
     wrap_angle(angle - facing).abs() <= half_angle
 }
 
+fn wrap_angle(mut angle: f32) -> f32 {
+    while angle > std::f32::consts::PI {
+        angle -= std::f32::consts::TAU;
+    }
+    while angle < -std::f32::consts::PI {
+        angle += std::f32::consts::TAU;
+    }
+    angle
+}
+
 fn in_cave(level: &Level, pos: Vec2) -> bool {
     for entity in &level.entities {
         let Entity::CaveTunnel {
@@ -441,6 +516,38 @@ fn draw_clouds(camera: &Camera, width: f32) {
 
 // ---------------------------------------------------------------------------
 // Level geometry
+
+/// Cheap contact shadows: a soft dark ellipse on the surface below each
+/// platform or wall. A short downward ray finds the receiver, so floating
+/// platforms cast onto the ground instead of leaving a blob in the air.
+fn draw_contact_shadows(level: &Level, sim: &Sim, camera: &Camera) {
+    let world = sim.static_world();
+    for entity in &level.entities {
+        let (pos, size) = match entity {
+            Entity::Platform { pos, size, .. } | Entity::Wall { pos, size, .. } => (pos, size),
+            _ => continue,
+        };
+        let origin = sky_sim::Vec2::new(pos.x, pos.y + size.y * 0.5 + 1.0);
+        let Some(distance) = world.raycast(origin, sky_sim::Vec2::new(0.0, 1.0), 420.0) else {
+            continue;
+        };
+        let center = camera.world_to_screen(vec2(origin.x, origin.y + distance));
+        let spread = 1.0 + distance * 0.0025;
+        let width = (size.x * 0.55).min(150.0) * camera.zoom * spread;
+        let height = (10.0 * camera.zoom * spread).max(3.0);
+        for band in 0..3 {
+            let t = band as f32 / 2.0;
+            draw_ellipse(
+                center.x,
+                center.y + (1.0 + t * 5.0) * camera.zoom,
+                width.max(8.0) * (1.0 - t * 0.25),
+                height * (1.0 - t * 0.3),
+                0.0,
+                Color::new(0.0, 0.0, 0.02, 0.10 * (1.0 - t * 0.5)),
+            );
+        }
+    }
+}
 
 fn draw_world(level: &Level, sim: &Sim, camera: &Camera) {
     // Cave backdrops are behind every solid, so they do not depend on JSON
@@ -1409,64 +1516,6 @@ fn with_alpha(color: Color, alpha: f32) -> Color {
 // ---------------------------------------------------------------------------
 // Vision, memory and player
 
-fn draw_vision(sim: &Sim, camera: &Camera) {
-    let player = sim.player();
-    if !player.alive {
-        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), FOG);
-        return;
-    }
-
-    let origin = camera.world_to_screen(vec2(player.pos.x, player.pos.y));
-    let wedges = build_wedges(
-        sim.vision_distances(),
-        player.facing,
-        HALF_ANGLE,
-        VISION_EDGE_SOFTNESS,
-        VISION_STEPS,
-    );
-    let outer = camera.visible_radius() + 512.0;
-    let soft = 6.0;
-
-    for wedge in wedges {
-        let dir0 = direction(wedge.a0);
-        let dir1 = direction(wedge.a1);
-        let p0 = origin + dir0 * wedge.wall0 * camera.zoom;
-        let p1 = origin + dir1 * wedge.wall1 * camera.zoom;
-
-        if wedge.inner_alpha > 0.001 {
-            draw_triangle(
-                origin,
-                p0,
-                p1,
-                Color::new(FOG.r, FOG.g, FOG.b, wedge.inner_alpha),
-            );
-        }
-
-        // Radial softness: the shadow starts a few pixels behind the wall, so
-        // the surface the ray hit stays visible (shader: smoothstep(wall,
-        // wall + 6, dist)).
-        const SOFT_BANDS: usize = 3;
-        let mut previous0 = p0;
-        let mut previous1 = p1;
-        for band in 0..SOFT_BANDS {
-            let t = (band + 1) as f32 / SOFT_BANDS as f32;
-            let next0 = origin + dir0 * (wedge.wall0 + soft * t) * camera.zoom;
-            let next1 = origin + dir1 * (wedge.wall1 + soft * t) * camera.zoom;
-            let color = Color::new(FOG.r, FOG.g, FOG.b, t);
-            draw_triangle(previous0, next0, next1, color);
-            draw_triangle(previous0, next1, previous1, color);
-            previous0 = next0;
-            previous1 = next1;
-        }
-
-        let q0 = origin + dir0 * outer * camera.zoom;
-        let q1 = origin + dir1 * outer * camera.zoom;
-        let dark = FOG;
-        draw_triangle(previous0, q0, q1, dark);
-        draw_triangle(previous0, q1, previous1, dark);
-    }
-}
-
 fn draw_memory(sim: &Sim, camera: &Camera) {
     for entry in sim.fog_memory().entries() {
         if !entry.present || !entry.seen || entry.visible {
@@ -1540,6 +1589,18 @@ fn draw_player(sim: &Sim, camera: &Camera) {
     } else {
         -1.0
     };
+
+    if player.grounded {
+        let shadow = camera.world_to_screen(base + vec2(0.0, 18.0));
+        draw_ellipse(
+            shadow.x,
+            shadow.y,
+            17.0 * camera.zoom,
+            5.0 * camera.zoom,
+            0.0,
+            Color::new(0.0, 0.0, 0.02, 0.18),
+        );
+    }
 
     let torch_glow = base + vec2(13.0 * flip, -2.0);
     for i in 0..5 {

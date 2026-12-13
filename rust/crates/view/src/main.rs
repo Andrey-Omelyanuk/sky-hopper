@@ -13,17 +13,19 @@ mod audio;
 mod camera;
 mod draw;
 mod lighting;
-mod overlay;
+mod settings;
 
 use macroquad::prelude::*;
 use sky_sim::level::{Level, Point};
 use sky_sim::{InputFrame, Replay, Sim, Weapon, DEFAULT_DT, DEFAULT_TICK_RATE};
+use std::time::Instant;
 
 use crate::camera::{Camera, Limits};
 use crate::draw::{OverlayKind, SceneFlags, ScreenState};
+use crate::settings::Settings;
 
 fn window_conf() -> Conf {
-    Conf {
+    let mut conf = Conf {
         window_title: "Sky Hopper — Rust (M3)".to_owned(),
         window_width: 1280,
         window_height: 720,
@@ -32,7 +34,11 @@ fn window_conf() -> Conf {
         sample_count: 4,
         window_resizable: true,
         ..Default::default()
+    };
+    if std::env::var_os("SKY_VIEW_NO_VSYNC").is_some() {
+        conf.platform.swap_interval = Some(0);
     }
+    conf
 }
 
 #[macroquad::main(window_conf)]
@@ -60,6 +66,9 @@ async fn run() -> Result<(), String> {
     level
         .validate()
         .map_err(|error| format!("invalid level {}: {error}", args.level.display()))?;
+
+    let mut settings = Settings::load();
+    set_fullscreen(settings.fullscreen);
 
     let replay = match &args.replay {
         Some(path) => {
@@ -89,11 +98,15 @@ async fn run() -> Result<(), String> {
     camera.snap_to(sim_world(sim.player().pos));
 
     let mut flags = SceneFlags {
-        vision: args.show_vision,
-        memory: args.show_memory,
+        vision: args.show_vision && settings.vision,
+        memory: args.show_memory && settings.memory,
         seen_grid: args.show_seen_grid,
+        glows: settings.glows(),
+        vignette: settings.vignette(),
+        contact_shadows: settings.contact_shadows(),
+        dynamic_lights: settings.dynamic_lights(),
     };
-    let mut lighting = lighting::Lighting::new();
+    let mut lighting = lighting::Lighting::new(&level, sim.static_world());
 
     if let Some(path) = &args.screenshot {
         let target = args
@@ -109,12 +122,12 @@ async fn run() -> Result<(), String> {
         camera.snap_to(sim_world(sim.player().pos));
         let hud = args.hud.unwrap_or(false);
         draw::draw_frame(&level, &sim, &camera, &flags, hud, &mut lighting);
-        let overlay = match args.overlay {
-            args::OverlayMode::None => OverlayKind::None,
-            args::OverlayMode::Menu => OverlayKind::Menu,
-            args::OverlayMode::Win => OverlayKind::Win,
-        };
-        draw::draw_overlay(overlay, &sim, &camera);
+        match args.overlay {
+            args::OverlayMode::None => draw::draw_overlay(OverlayKind::None, &sim, &camera),
+            args::OverlayMode::Menu => draw::draw_overlay(OverlayKind::Menu, &sim, &camera),
+            args::OverlayMode::Win => draw::draw_overlay(OverlayKind::Win, &sim, &camera),
+            args::OverlayMode::Settings => draw::draw_settings(&settings, 0, &camera),
+        }
 
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -135,7 +148,7 @@ async fn run() -> Result<(), String> {
         return Ok(());
     }
 
-    let mut sfx = if args.audio {
+    let mut sfx = if args.audio && args.bench_frames == 0 {
         Some(audio::Sfx::new(&sim))
     } else {
         None
@@ -158,10 +171,27 @@ async fn run() -> Result<(), String> {
         ScreenState::Menu
     };
 
+    let mut bench_left = args.bench_frames as i32;
+    if bench_left > 0 {
+        screen = ScreenState::Playing;
+    }
+    let mut bench_sim: Vec<f32> = Vec::new();
+    let mut bench_draw: Vec<f32> = Vec::new();
+    let mut bench_present: Vec<f32> = Vec::new();
+    const SETTINGS_ROWS: usize = 6;
+    let mut settings_row = 0usize;
+
     loop {
+        let frame_started = Instant::now();
+        camera.viewport = vec2(screen_width(), screen_height());
+        camera.center = camera.clamped_center(camera.center);
+
         if is_key_pressed(KeyCode::Escape) {
             match screen {
                 ScreenState::Menu => break,
+                ScreenState::Settings => {
+                    screen = ScreenState::Menu;
+                }
                 ScreenState::Playing => {
                     screen = ScreenState::Menu;
                     accumulator = 0.0;
@@ -174,9 +204,44 @@ async fn run() -> Result<(), String> {
                 screen = ScreenState::Playing;
                 accumulator = 0.0;
             }
+            if is_key_pressed(KeyCode::S) {
+                screen = ScreenState::Settings;
+                settings_row = 0;
+            }
             draw::draw_frame(&level, &sim, &camera, &flags, false, &mut lighting);
             draw::draw_overlay(OverlayKind::Menu, &sim, &camera);
             next_frame().await;
+            apply_frame_cap(frame_started, settings.fps_cap.limit());
+            continue;
+        }
+
+        if screen == ScreenState::Settings {
+            let mut changed = false;
+            if is_key_pressed(KeyCode::Up) || is_key_pressed(KeyCode::W) {
+                settings_row = (settings_row + SETTINGS_ROWS - 1) % SETTINGS_ROWS;
+            } else if is_key_pressed(KeyCode::Down) || is_key_pressed(KeyCode::S) {
+                settings_row = (settings_row + 1) % SETTINGS_ROWS;
+            } else if is_key_pressed(KeyCode::Left) || is_key_pressed(KeyCode::A) {
+                changed = change_setting(&mut settings, settings_row, -1);
+            } else if is_key_pressed(KeyCode::Right) || is_key_pressed(KeyCode::D) {
+                changed = change_setting(&mut settings, settings_row, 1);
+            } else if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
+                if settings_row + 1 == SETTINGS_ROWS {
+                    screen = ScreenState::Menu;
+                } else {
+                    changed = change_setting(&mut settings, settings_row, 1);
+                }
+            }
+
+            if changed {
+                apply_settings(&settings, &mut flags, &mut camera);
+                settings.save();
+            }
+
+            draw::draw_frame(&level, &sim, &camera, &flags, false, &mut lighting);
+            draw::draw_settings(&settings, settings_row, &camera);
+            next_frame().await;
+            apply_frame_cap(frame_started, settings.fps_cap.limit());
             continue;
         }
 
@@ -194,9 +259,18 @@ async fn run() -> Result<(), String> {
         }
         if is_key_pressed(KeyCode::F) {
             flags.vision = !flags.vision;
+            settings.vision = flags.vision;
+            settings.save();
         }
         if is_key_pressed(KeyCode::M) {
             flags.memory = !flags.memory;
+            settings.memory = flags.memory;
+            settings.save();
+        }
+        if is_key_pressed(KeyCode::F11) {
+            settings.fullscreen = !settings.fullscreen;
+            apply_settings(&settings, &mut flags, &mut camera);
+            settings.save();
         }
         if is_key_pressed(KeyCode::G) {
             flags.seen_grid = !flags.seen_grid;
@@ -218,6 +292,7 @@ async fn run() -> Result<(), String> {
         let frame_dt = get_frame_time().min(0.25);
         accumulator += frame_dt;
         let mut steps = 0;
+        let sim_started = Instant::now();
         while accumulator >= step && steps < 8 {
             let input = if replay.is_some() {
                 replay_input(&replay, &mut replay_index, &mut held_input, ticks_done)
@@ -231,11 +306,14 @@ async fn run() -> Result<(), String> {
             accumulator -= step;
             steps += 1;
         }
+        let sim_ms = sim_started.elapsed().as_secs_f32() * 1000.0;
 
         if let Some(sfx) = &mut sfx {
             sfx.update(&sim);
         }
         camera.follow(sim_world(sim.player().pos), frame_dt, 7.0);
+
+        let draw_started = Instant::now();
         draw::draw_frame(&level, &sim, &camera, &flags, hud, &mut lighting);
         let overlay = if sim.gameplay().goal_reached {
             OverlayKind::Win
@@ -243,7 +321,29 @@ async fn run() -> Result<(), String> {
             OverlayKind::None
         };
         draw::draw_overlay(overlay, &sim, &camera);
+        let draw_ms = draw_started.elapsed().as_secs_f32() * 1000.0;
+
+        let present_started = Instant::now();
+        let bench_frame = bench_left > 0;
         next_frame().await;
+        let present_ms = present_started.elapsed().as_secs_f32() * 1000.0;
+
+        if bench_left > 0 {
+            bench_sim.push(sim_ms);
+            bench_draw.push(draw_ms);
+            bench_present.push(present_ms);
+            bench_left -= 1;
+            if bench_left == 0 {
+                print_bench("sim", &bench_sim);
+                print_bench("draw", &bench_draw);
+                print_bench("present", &bench_present);
+                break;
+            }
+        }
+
+        if !bench_frame {
+            apply_frame_cap(frame_started, settings.fps_cap.limit());
+        }
     }
 
     Ok(())
@@ -302,13 +402,62 @@ fn interactive_input(camera: &Camera, weapon: Weapon) -> InputFrame {
     }
 }
 
+fn change_setting(settings: &mut Settings, row: usize, delta: i32) -> bool {
+    match row {
+        0 => settings.fps_cap = settings.fps_cap.cycle(delta),
+        1 => settings.quality = settings.quality.cycle(delta),
+        2 => settings.vision = !settings.vision,
+        3 => settings.memory = !settings.memory,
+        4 => settings.fullscreen = !settings.fullscreen,
+        _ => return false,
+    }
+    true
+}
+
+fn apply_settings(settings: &Settings, flags: &mut SceneFlags, camera: &mut Camera) {
+    flags.vision = settings.vision;
+    flags.memory = settings.memory;
+    flags.glows = settings.glows();
+    flags.vignette = settings.vignette();
+    flags.contact_shadows = settings.contact_shadows();
+    flags.dynamic_lights = settings.dynamic_lights();
+    set_fullscreen(settings.fullscreen);
+    camera.viewport = vec2(screen_width(), screen_height());
+    camera.center = camera.clamped_center(camera.center);
+}
+
+fn apply_frame_cap(started: Instant, cap: Option<u32>) {
+    let Some(cap) = cap else {
+        return;
+    };
+    let target = std::time::Duration::from_secs_f32(1.0 / cap as f32);
+    let elapsed = started.elapsed();
+    if elapsed < target {
+        std::thread::sleep(target - elapsed);
+    }
+}
+
 fn sim_world(point: sky_sim::Vec2) -> Vec2 {
     vec2(point.x, point.y)
+}
+
+fn print_bench(name: &str, values: &[f32]) {
+    if values.is_empty() {
+        return;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let mean = sorted.iter().sum::<f32>() / sorted.len() as f32;
+    let p50 = sorted[sorted.len() / 2];
+    let p95 = sorted[((sorted.len() as f32 * 0.95) as usize).min(sorted.len() - 1)];
+    let max = *sorted.last().unwrap();
+    println!("[bench] {name}: mean={mean:.3} ms p50={p50:.3} p95={p95:.3} max={max:.3}");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::{FpsCap, Quality};
     use sky_sim::ReplayFrame;
 
     fn sample_replay() -> Replay {
@@ -351,5 +500,28 @@ mod tests {
         assert_eq!(replay_input(&replay, &mut index, &mut held, 1).move_x, 0.0);
         assert_eq!(replay_input(&replay, &mut index, &mut held, 2).move_x, 1.0);
         assert_eq!(replay_input(&replay, &mut index, &mut held, 10).move_x, 1.0);
+    }
+
+    #[test]
+    fn settings_rows_change_values() {
+        let mut settings = Settings::default();
+        assert!(change_setting(&mut settings, 0, 1));
+        assert_eq!(settings.fps_cap, FpsCap::Fps90);
+        assert!(change_setting(&mut settings, 1, -1));
+        assert_eq!(settings.quality, Quality::Medium);
+        assert!(change_setting(&mut settings, 2, 1));
+        assert!(!settings.vision);
+        assert!(change_setting(&mut settings, 3, 1));
+        assert!(!settings.memory);
+        assert!(change_setting(&mut settings, 4, 1));
+        assert!(settings.fullscreen);
+        assert!(!change_setting(&mut settings, 5, 1));
+    }
+
+    #[test]
+    fn frame_cap_waits_for_the_remaining_frame() {
+        let started = Instant::now();
+        apply_frame_cap(started, Some(60));
+        assert!(started.elapsed() >= std::time::Duration::from_millis(12));
     }
 }

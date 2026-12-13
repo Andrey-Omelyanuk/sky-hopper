@@ -15,6 +15,7 @@ pub enum OverlayMode {
     None,
     Menu,
     Win,
+    Settings,
 }
 
 #[derive(Debug, Clone)]
@@ -38,6 +39,9 @@ pub struct Args {
     pub audio: bool,
     /// Play every synthesized effect once and exit (`--sfx-test`).
     pub sfx_test: bool,
+    /// Measure N rendered frames and exit. Used to profile the view without
+    /// a separate benchmark binary.
+    pub bench_frames: u32,
 }
 
 impl Default for Args {
@@ -56,6 +60,7 @@ impl Default for Args {
             overlay: OverlayMode::None,
             audio: true,
             sfx_test: false,
+            bench_frames: 0,
         }
     }
 }
@@ -122,13 +127,21 @@ where
                     "none" => OverlayMode::None,
                     "menu" => OverlayMode::Menu,
                     "win" => OverlayMode::Win,
+                    "settings" => OverlayMode::Settings,
                     other => {
-                        return Err(format!("--overlay must be none, menu or win (got {other})"))
+                        return Err(format!(
+                            "--overlay must be none, menu, win or settings (got {other})"
+                        ))
                     }
                 };
             }
             "--no-audio" => out.audio = false,
             "--sfx-test" => out.sfx_test = true,
+            "--bench" => {
+                out.bench_frames = value(&mut it, "--bench")?
+                    .parse()
+                    .map_err(|_| "--bench must be a non-negative integer".to_string())?;
+            }
             "-h" | "--help" => return Ok(None),
             other => return Err(format!("unknown argument: {other}")),
         }
@@ -160,9 +173,10 @@ pub fn help() -> &'static str {
      \x20   --no-memory          Hide remembered silhouettes\n\
      \x20   --seen-grid          Show the debug seen-cell grid\n\
      \x20   --hud / --no-hud     Force the HUD on or off\n\
-     \x20   --overlay <MODE>     Screenshot overlay: none, menu or win\n\
+     \x20   --overlay <MODE>     Screenshot overlay: none, menu, win or settings\n\
      \x20   --no-audio           Disable synthesized sound effects\n\
      \x20   --sfx-test           Play every sound once and exit\n\
+     \x20   --bench <N>          Measure N frames (sim/draw/present) and exit\n\
      \x20   -h, --help           Show this help\n\
      \n\
      CONTROLS:\n\
@@ -191,6 +205,7 @@ mod tests {
         assert_eq!(args.overlay, OverlayMode::None);
         assert!(args.audio);
         assert!(!args.sfx_test);
+        assert_eq!(args.bench_frames, 0);
     }
 
     #[test]
@@ -216,6 +231,8 @@ mod tests {
             "menu",
             "--no-audio",
             "--sfx-test",
+            "--bench",
+            "120",
         ])
         .unwrap()
         .unwrap();
@@ -233,6 +250,7 @@ mod tests {
         assert_eq!(args.overlay, OverlayMode::Menu);
         assert!(!args.audio);
         assert!(args.sfx_test);
+        assert_eq!(args.bench_frames, 120);
     }
 
     #[test]
@@ -240,6 +258,7 @@ mod tests {
         assert!(parse_vec(&["--zoom", "0"]).is_err());
         assert!(parse_vec(&["--zoom", "-1"]).is_err());
         assert!(parse_vec(&["--at-tick", "x"]).is_err());
+        assert!(parse_vec(&["--bench", "x"]).is_err());
         assert!(parse_vec(&["--spawn", "1"]).is_err());
         assert!(parse_vec(&["--spawn", "x,2"]).is_err());
         assert!(parse_vec(&["--level"]).is_err());

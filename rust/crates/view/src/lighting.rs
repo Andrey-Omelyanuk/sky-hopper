@@ -1,33 +1,62 @@
-//! Approximated 2D lighting for the M3.5 pass.
+//! GPU lighting and fog mask for the macroquad renderer.
 //!
-//! Godot uses `CanvasModulate` for the night tint, `PointLight2D` for the
-//! player torch / house lantern / cave crystal, and `LightOccluder2D` for
-//! shadows. Macroquad has no 2D light nodes, so we build a small screen-space
-//! light map on the CPU and multiply world geometry by it in a shader:
+//! Godot uses `CanvasModulate`, `PointLight2D` and `LightOccluder2D`. Macroquad
+//! has no 2D light nodes, so earlier revisions built a small 320×180 light map
+//! on the CPU and multiplied geometry by it. This module moves the same model
+//! into full-resolution fragment shaders:
 //!
-//! * the sky/backdrop is drawn normally and is never brightened by lights;
-//! * ambient moonlight keeps unlit geometry dim but readable;
-//! * the torch cone reuses the simulation's vision distances, so walls and
-//!   platforms clip the light like the FOV overlay;
-//! * the house lantern and cave crystal are radial lights, enabled only after
-//!   their object has been seen by the player;
-//! * each point light casts a full 360° ring of shadow rays, so walls, the
-//!   house/cave shell and the ceiling block it instead of letting it shine
-//!   through geometry.
+//! * the world shader computes ambient, the torch cone and the house/cave
+//!   point lights per fragment, using the simulation's 128 vision rays;
+//! * the fog shader is a full-screen pass that darkens everything outside the
+//!   cone, mirroring `resources/vision_mask.gdshader`;
+//! * ray distances are packed into a 16-bit RGBA data texture, so the shaders
+//!   can index them dynamically without relying on GLSL ES 1.00 uniform-array
+//!   restrictions;
+//! * static point lights have their 360° shadow fans cast once at startup.
 
 use macroquad::miniquad::{
     BlendFactor, BlendState, BlendValue, Equation, PipelineParams, UniformDesc, UniformType,
 };
 use macroquad::prelude::*;
 use macroquad::window::screen_dpi_scale;
+use sky_sim::gameplay::FIREBALL_EXPLOSION_RADIUS;
 use sky_sim::level::Entity;
-use sky_sim::vision::HALF_ANGLE;
+use sky_sim::vision::{HALF_ANGLE, VISION_RANGE};
 use sky_sim::{Level, Sim, StaticWorld};
 
 use crate::camera::Camera;
-use crate::overlay::{distance_at, edge_visibility, wrap_angle};
 
-const LIGHT_VERTEX: &str = r#"#version 100
+const MAX_LIGHTS: usize = 4;
+const MAX_CAVES: usize = 4;
+/// Render-only rays for the torch cone and the FOV mask. The simulation keeps
+/// its 128 gameplay rays; the view uses a denser set for smooth shadows.
+const RENDER_RAYS: usize = 256;
+const POINT_LIGHT_RAYS: usize = 512;
+/// Torch/vision rays followed by `MAX_LIGHTS` shadow fans of `POINT_LIGHT_RAYS`.
+const LIGHT_DATA_WIDTH: usize = RENDER_RAYS + MAX_LIGHTS * POINT_LIGHT_RAYS;
+/// Torch range from `scripts/vision.gd` (`range_px = 520`).
+const TORCH_RANGE: f32 = 520.0;
+/// Visibility halo radius from `Vision.get_self_radius()`: range * 0.06.
+const SELF_RADIUS: f32 = TORCH_RANGE * 0.06;
+const TORCH_ENERGY: f32 = 1.5;
+const TORCH_RGB: Vec3 = Vec3::new(1.0, 0.78, 0.52);
+const TORCH_EDGE_RGB: Vec3 = Vec3::new(1.0, 0.45, 0.18);
+/// Weak cold moonlight outside the cave. A vertical gradient keeps the sky a
+/// little brighter than the ground without a directional light pass.
+const AMBIENT_SKY: Vec3 = Vec3::new(0.13, 0.17, 0.26);
+const AMBIENT_GROUND: Vec3 = Vec3::new(0.07, 0.10, 0.16);
+/// Moonlight does not reach the underground cave; the torch and crystals are
+/// the only lights there.
+const CAVE_AMBIENT: Vec3 = Vec3::ZERO;
+const LANTERN_RGB: Vec3 = Vec3::new(1.0, 0.74, 0.42);
+const CRYSTAL_RGB: Vec3 = Vec3::new(0.498, 0.91, 1.0);
+const EDGE_SOFTNESS: f32 = 0.45;
+/// Base world-space softness of shadow edges; grows with distance in the shader.
+const TORCH_SOFTNESS: f32 = 4.0;
+const POINT_SOFTNESS: f32 = 6.0;
+const VIGNETTE_STRENGTH: f32 = 0.42;
+
+const VERTEX: &str = r#"#version 100
 attribute vec3 position;
 attribute vec2 texcoord;
 attribute vec4 color0;
@@ -51,21 +80,209 @@ varying lowp vec4 color;
 varying lowp vec2 uv;
 
 uniform sampler2D Texture;
-uniform sampler2D light_map;
+uniform sampler2D light_data;
 uniform vec2 screen_size;
+uniform vec2 viewport;
+uniform vec2 camera_center;
+uniform float camera_zoom;
+uniform vec3 ambient_sky;
+uniform vec3 ambient_ground;
+uniform float level_min_y;
+uniform float level_max_y;
+uniform vec3 cave_ambient;
+uniform int cave_count;
+uniform vec4 cave_rects[4];
+uniform float torch_active;
+uniform vec2 torch_origin;
+uniform float torch_facing;
+uniform float torch_range;
+uniform float torch_energy;
+uniform vec3 torch_rgb;
+uniform vec3 torch_edge_rgb;
+uniform float torch_softness;
+uniform float point_softness;
+uniform float self_radius;
+uniform int light_count;
+uniform vec2 light_pos[4];
+uniform float light_radius[4];
+uniform vec3 light_color[4];
+uniform float light_energy[4];
+
+#define PI 3.141592653589793
+#define TAU 6.283185307179586
+#define HALF_ANGLE 0.6283185
+#define EDGE_SOFTNESS 0.45
+#define VISION_RANGE 4096.0
+#define RAYS 256.0
+#define POINT_RAYS 512.0
+#define LIGHT_DATA_WIDTH 2304.0
+
+float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+float light_data_at(float index) {
+    vec4 texel = texture2D(light_data, vec2((index + 0.5) / LIGHT_DATA_WIDTH, 0.5));
+    float hi = floor(texel.r * 255.0 + 0.5);
+    float lo = floor(texel.g * 255.0 + 0.5);
+    return (hi * 256.0 + lo) / 65535.0 * VISION_RANGE;
+}
+
+float ray_distance(float rel, float half_angle) {
+    float t = clamp((rel + half_angle) / (2.0 * half_angle) * (RAYS - 1.0), 0.0, RAYS - 1.0);
+    float i0 = floor(t);
+    float i1 = min(i0 + 1.0, RAYS - 1.0);
+    return mix(light_data_at(i0), light_data_at(i1), t - i0);
+}
+
+float circle_distance(float light_index, float angle) {
+    float wrapped = mod(angle + PI, TAU) - PI;
+    float t = (wrapped + PI) / TAU * POINT_RAYS;
+    float idx0 = floor(t);
+    float idx1 = mod(idx0 + 1.0, POINT_RAYS);
+    float frac = t - idx0;
+    float base = RAYS + light_index * POINT_RAYS;
+    return mix(light_data_at(base + idx0), light_data_at(base + idx1), frac);
+}
+
+float torch_falloff(float t) {
+    float fade = t <= 0.65 ? 1.0 : clamp((1.0 - t) / 0.35, 0.0, 1.0);
+    float core = 0.45 + 0.55 * (1.0 - t);
+    return fade * core;
+}
+
+float radial_falloff(float t) {
+    t = clamp(t, 0.0, 1.0);
+    if (t <= 0.42) {
+        return 1.0 - 0.45 * (t / 0.42);
+    }
+    return 0.55 * (1.0 - (t - 0.42) / 0.58);
+}
+
+vec3 torch_light(vec2 world) {
+    vec2 delta = world - torch_origin;
+    float dist = length(delta);
+    float amount = 0.0;
+    if (torch_active > 0.5) {
+        float rel = mod(atan(delta.y, delta.x) - torch_facing + PI, TAU) - PI;
+        if (abs(rel) <= HALF_ANGLE) {
+            float wall = ray_distance(rel, HALF_ANGLE);
+            float softness = torch_softness + dist * 0.03;
+            float occlusion = 1.0 - smoothstep(wall, wall + softness, dist);
+            float edge = 1.0 - smoothstep(HALF_ANGLE * (1.0 - EDGE_SOFTNESS), HALF_ANGLE, abs(rel));
+            float radial = torch_falloff(dist / torch_range);
+            amount = radial * edge * occlusion;
+        }
+        float near = 1.0 - smoothstep(self_radius * 0.8, self_radius, dist);
+        amount = max(amount, near * 0.55);
+    }
+    vec3 torch_color = mix(torch_rgb, torch_edge_rgb, clamp(dist / torch_range, 0.0, 1.0));
+    return torch_color * (amount * torch_energy);
+}
 
 void main() {
     vec2 screen_uv = gl_FragCoord.xy / screen_size;
-    screen_uv.y = 1.0 - screen_uv.y;
-    vec3 light = texture2D(light_map, screen_uv).rgb;
-    gl_FragColor = vec4(color.rgb * texture2D(Texture, uv).rgb * light, color.a);
+    vec2 screen = vec2(screen_uv.x, 1.0 - screen_uv.y) * viewport;
+    vec2 world = (screen - viewport * 0.5) / max(camera_zoom, 0.0001) + camera_center;
+
+    vec3 light = mix(ambient_sky, ambient_ground,
+        clamp((world.y - level_min_y) / max(level_max_y - level_min_y, 1.0), 0.0, 1.0));
+    for (int i = 0; i < 4; i++) {
+        if (i >= cave_count) {
+            break;
+        }
+        vec4 rect = cave_rects[i];
+        if (world.x >= rect.x && world.x <= rect.z && world.y >= rect.y && world.y <= rect.w) {
+            light = cave_ambient;
+            break;
+        }
+    }
+
+    light += torch_light(world);
+
+    for (int i = 0; i < 4; i++) {
+        if (i >= light_count) {
+            break;
+        }
+        vec2 delta = world - light_pos[i];
+        float dist = length(delta);
+        if (dist >= light_radius[i]) {
+            continue;
+        }
+        float wall = circle_distance(float(i), atan(delta.y, delta.x));
+        float softness = point_softness + dist * 0.06;
+        float occlusion = 1.0 - smoothstep(wall, wall + softness, dist);
+        float amount = radial_falloff(dist / light_radius[i]) * occlusion;
+        light += light_color[i] * (amount * light_energy[i]);
+    }
+
+    light += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
+    vec4 texel = texture2D(Texture, uv);
+    gl_FragColor = vec4(color.rgb * texel.rgb * light, color.a);
+}"#;
+
+const MASK_FRAGMENT: &str = r#"#version 100
+precision highp float;
+
+uniform sampler2D light_data;
+uniform vec2 screen_size;
+uniform vec2 viewport;
+uniform vec2 player_screen;
+uniform float camera_zoom;
+uniform float facing_angle;
+uniform float active;
+uniform float show_self;
+uniform float self_radius;
+uniform float half_angle;
+uniform float edge_softness;
+
+#define PI 3.141592653589793
+#define TAU 6.283185307179586
+#define VISION_RANGE 4096.0
+#define RAYS 256.0
+#define LIGHT_DATA_WIDTH 2304.0
+
+float light_data_at(float index) {
+    vec4 texel = texture2D(light_data, vec2((index + 0.5) / LIGHT_DATA_WIDTH, 0.5));
+    float hi = floor(texel.r * 255.0 + 0.5);
+    float lo = floor(texel.g * 255.0 + 0.5);
+    return (hi * 256.0 + lo) / 65535.0 * VISION_RANGE;
+}
+
+float ray_distance(float rel, float half_angle) {
+    float t = clamp((rel + half_angle) / (2.0 * half_angle) * (RAYS - 1.0), 0.0, RAYS - 1.0);
+    float i0 = floor(t);
+    float i1 = min(i0 + 1.0, RAYS - 1.0);
+    return mix(light_data_at(i0), light_data_at(i1), t - i0);
+}
+
+void main() {
+    vec2 screen_uv = gl_FragCoord.xy / screen_size;
+    vec2 screen = vec2(screen_uv.x, 1.0 - screen_uv.y) * viewport;
+    vec2 relative = (screen - player_screen) / max(camera_zoom, 0.0001);
+    float dist = length(relative);
+    float angle = atan(relative.y, relative.x + 0.0001);
+    float rel = mod(angle - facing_angle + PI, TAU) - PI;
+
+    float visibility = 0.0;
+    if (show_self > 0.5) {
+        visibility = max(visibility, 1.0 - smoothstep(self_radius * 0.8, self_radius, dist));
+    }
+    if (active > 0.5 && abs(rel) <= half_angle) {
+        float wall = ray_distance(rel, half_angle);
+        float edge = 1.0 - smoothstep(half_angle * (1.0 - edge_softness), half_angle, abs(rel));
+        float radial = 1.0 - smoothstep(wall, wall + 6.0, dist);
+        visibility = max(visibility, min(edge, radial));
+    }
+
+    gl_FragColor = vec4(0.01, 0.015, 0.03, 1.0 - visibility);
 }"#;
 
 const ADDITIVE_FRAGMENT: &str = r#"#version 100
 precision mediump float;
 
 varying lowp vec4 color;
-varying lowp vec2 uv;
+ varying lowp vec2 uv;
 
 uniform sampler2D Texture;
 
@@ -73,25 +290,18 @@ void main() {
     gl_FragColor = color * texture2D(Texture, uv);
 }"#;
 
-const LIGHT_MAP_WIDTH: usize = 320;
-const LIGHT_MAP_HEIGHT: usize = 180;
-/// Torch range from `scripts/vision.gd` (`range_px = 520`).
-const TORCH_RANGE: f32 = 520.0;
-/// Visibility halo radius from `Vision.get_self_radius()`: range * 0.06.
-const SELF_RADIUS: f32 = TORCH_RANGE * 0.06;
-const TORCH_ENERGY: f32 = 1.5;
-const TORCH_RGB: Vec3 = Vec3::new(1.0, 0.78, 0.52);
-/// Weak cold moonlight outside the cave.
-const AMBIENT: Vec3 = Vec3::new(0.10, 0.14, 0.22);
-/// Moonlight does not reach the underground cave; the torch and crystals are
-/// the only lights there.
-const CAVE_AMBIENT: Vec3 = Vec3::ZERO;
-const LANTERN_RGB: Vec3 = Vec3::new(1.0, 0.74, 0.42);
-const CRYSTAL_RGB: Vec3 = Vec3::new(0.498, 0.91, 1.0);
-/// Angular resolution of the point-light shadow fans.
-const POINT_LIGHT_RAYS: usize = 256;
-/// World-space softness of a point-light shadow edge.
-const SHADOW_SOFTNESS: f32 = 6.0;
+const VIGNETTE_FRAGMENT: &str = r#"#version 100
+precision highp float;
+
+uniform vec2 screen_size;
+uniform float strength;
+
+void main() {
+    vec2 p = gl_FragCoord.xy / screen_size - 0.5;
+    float d = length(p * vec2(1.05, 1.15));
+    float alpha = smoothstep(0.32, 0.78, d) * strength;
+    gl_FragColor = vec4(0.0, 0.0, 0.03, alpha);
+}"#;
 
 struct PointLight {
     pos: Vec2,
@@ -102,27 +312,50 @@ struct PointLight {
     distances: Vec<f32>,
 }
 
-struct Torch {
-    origin: Vec2,
-    facing: f32,
-    /** Copy of the simulation ray distances for this frame. */
-    distances: Vec<f32>,
+/// A point light that does not move in the level. Its shadow fan is cast once
+/// at startup; only the `light_seen` check runs per frame.
+struct StaticLight {
+    light: PointLight,
+    seen_kind: &'static str,
+    seen_point: Vec2,
+}
+
+/// Additive halo drawn around a light source. This is a cheap bloom-lite that
+/// does not need a render-target pass.
+struct Glow {
+    pos: Vec2,
+    radius: f32,
+    color: Vec3,
+    energy: f32,
 }
 
 pub struct Lighting {
     world: Option<Material>,
     additive: Option<Material>,
-    light_map: Texture2D,
-    image: Image,
-    physical: Vec2,
-    point_lights: Vec<PointLight>,
+    mask: Option<Material>,
+    vignette: Option<Material>,
+    /// RGBA8 data texture: torch rays followed by up to four point-light fans.
+    light_data: Image,
+    light_data_texture: Texture2D,
+    point_lights: Vec<StaticLight>,
+    cave_rects: Vec<Vec4>,
+    cave_count: usize,
+    light_count: i32,
+    light_pos: Vec<Vec2>,
+    light_radius: Vec<f32>,
+    light_color: Vec<Vec3>,
+    light_energy: Vec<f32>,
+    glows: Vec<Glow>,
+    goal_points: Vec<Vec2>,
+    ambient_min_y: f32,
+    ambient_max_y: f32,
 }
 
 impl Lighting {
-    pub fn new() -> Self {
+    pub fn new(level: &Level, static_world: &StaticWorld) -> Self {
         let world = load_material(
             ShaderSource::Glsl {
-                vertex: LIGHT_VERTEX,
+                vertex: VERTEX,
                 fragment: WORLD_FRAGMENT,
             },
             MaterialParams {
@@ -139,16 +372,42 @@ impl Lighting {
                     )),
                     ..Default::default()
                 },
-                uniforms: vec![UniformDesc::new("screen_size", UniformType::Float2)],
-                textures: vec![String::from("light_map")],
+                uniforms: world_uniforms(),
+                textures: vec![String::from("light_data")],
             },
         )
         .map_err(|error| eprintln!("sky-view: world lighting material failed: {error:?}"))
         .ok();
 
+        let mask = load_material(
+            ShaderSource::Glsl {
+                vertex: VERTEX,
+                fragment: MASK_FRAGMENT,
+            },
+            MaterialParams {
+                pipeline_params: PipelineParams {
+                    color_blend: Some(BlendState::new(
+                        Equation::Add,
+                        BlendFactor::Value(BlendValue::SourceAlpha),
+                        BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+                    )),
+                    alpha_blend: Some(BlendState::new(
+                        Equation::Add,
+                        BlendFactor::One,
+                        BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+                    )),
+                    ..Default::default()
+                },
+                uniforms: mask_uniforms(),
+                textures: vec![String::from("light_data")],
+            },
+        )
+        .map_err(|error| eprintln!("sky-view: fog mask material failed: {error:?}"))
+        .ok();
+
         let additive = load_material(
             ShaderSource::Glsl {
-                vertex: LIGHT_VERTEX,
+                vertex: VERTEX,
                 fragment: ADDITIVE_FRAGMENT,
             },
             MaterialParams {
@@ -172,42 +431,168 @@ impl Lighting {
         .map_err(|error| eprintln!("sky-view: additive light material failed: {error:?}"))
         .ok();
 
-        let image = Image::gen_image_color(
-            LIGHT_MAP_WIDTH as u16,
-            LIGHT_MAP_HEIGHT as u16,
-            Color::new(AMBIENT.x, AMBIENT.y, AMBIENT.z, 1.0),
-        );
-        let light_map = Texture2D::from_image(&image);
-        light_map.set_filter(FilterMode::Linear);
+        let vignette = load_material(
+            ShaderSource::Glsl {
+                vertex: VERTEX,
+                fragment: VIGNETTE_FRAGMENT,
+            },
+            MaterialParams {
+                pipeline_params: PipelineParams {
+                    color_blend: Some(BlendState::new(
+                        Equation::Add,
+                        BlendFactor::Value(BlendValue::SourceAlpha),
+                        BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+                    )),
+                    alpha_blend: Some(BlendState::new(
+                        Equation::Add,
+                        BlendFactor::One,
+                        BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+                    )),
+                    ..Default::default()
+                },
+                uniforms: vec![
+                    UniformDesc::new("screen_size", UniformType::Float2),
+                    UniformDesc::new("strength", UniformType::Float1),
+                ],
+                ..Default::default()
+            },
+        )
+        .map_err(|error| eprintln!("sky-view: vignette material failed: {error:?}"))
+        .ok();
+
+        let light_data =
+            Image::gen_image_color(LIGHT_DATA_WIDTH as u16, 1, Color::new(0.0, 0.0, 0.0, 1.0));
+        let light_data_texture = Texture2D::from_image(&light_data);
+        light_data_texture.set_filter(FilterMode::Nearest);
+
+        // The house lantern and cave crystal never move; cast their shadow
+        // fans once instead of every frame.
+        let mut point_lights = collect_static_lights(level);
+        for entry in &mut point_lights {
+            cast_point_light(static_world, &mut entry.light);
+        }
+
+        let cave_bounds = collect_cave_bounds(level);
+        let cave_count = cave_bounds.len().min(MAX_CAVES);
+        let mut cave_rects = Vec::with_capacity(MAX_CAVES);
+        for &(min, max) in cave_bounds.iter().take(MAX_CAVES) {
+            cave_rects.push(Vec4::new(min.x, min.y, max.x, max.y));
+        }
+        while cave_rects.len() < MAX_CAVES {
+            cave_rects.push(Vec4::new(0.0, 0.0, 0.0, 0.0));
+        }
+
+        let goal_points: Vec<Vec2> = level
+            .entities
+            .iter()
+            .filter_map(|entity| match entity {
+                Entity::Goal { pos, .. } => Some(vec2(pos.x, pos.y)),
+                _ => None,
+            })
+            .collect();
 
         Self {
             world,
             additive,
-            light_map,
-            image,
-            physical: vec2(1.0, 1.0),
-            point_lights: Vec::new(),
+            mask,
+            vignette,
+            light_data,
+            light_data_texture,
+            point_lights,
+            cave_rects,
+            cave_count,
+            light_count: 0,
+            light_pos: vec![Vec2::new(0.0, 0.0); MAX_LIGHTS],
+            light_radius: vec![0.0; MAX_LIGHTS],
+            light_color: vec![Vec3::new(0.0, 0.0, 0.0); MAX_LIGHTS],
+            light_energy: vec![0.0; MAX_LIGHTS],
+            glows: Vec::new(),
+            goal_points,
+            ambient_min_y: level.world.bounds.min.y,
+            ambient_max_y: level.world.bounds.max.y,
         }
     }
 
-    /// Rebuild the light map for the current camera/player/level state and
-    /// activate the world material.
-    pub fn begin_world(&mut self, level: &Level, sim: &Sim, camera: &Camera) {
-        self.rebuild(level, sim, camera);
+    /// Rebuild the data texture and activate the world material.
+    pub fn begin_world(&mut self, sim: &Sim, camera: &Camera, dynamic_lights: bool) {
+        self.prepare(sim, dynamic_lights);
 
-        if let Some(material) = &self.world {
-            let dpi = screen_dpi_scale();
-            self.physical = vec2(screen_width() * dpi, screen_height() * dpi);
-            material.set_uniform("screen_size", self.physical);
-            material.set_texture("light_map", self.light_map.clone());
-            gl_use_material(material);
-        }
+        let Some(material) = &self.world else {
+            return;
+        };
+        let physical = physical_screen_size();
+        material.set_uniform("screen_size", physical);
+        material.set_uniform("viewport", camera.viewport);
+        material.set_uniform("camera_center", camera.center);
+        material.set_uniform("camera_zoom", camera.zoom);
+        material.set_uniform("ambient_sky", AMBIENT_SKY);
+        material.set_uniform("ambient_ground", AMBIENT_GROUND);
+        material.set_uniform("level_min_y", self.ambient_min_y);
+        material.set_uniform("level_max_y", self.ambient_max_y);
+        material.set_uniform("cave_ambient", CAVE_AMBIENT);
+        material.set_uniform("cave_count", self.cave_count as i32);
+        material.set_uniform_array("cave_rects", &self.cave_rects);
+
+        let player = sim.player();
+        let time = sim.tick() as f32 / 60.0;
+        let flicker = 1.0
+            + 0.055 * (time * 9.0).sin()
+            + 0.030 * (time * 17.0 + 1.3).sin()
+            + 0.018 * (time * 33.0 + 0.7).sin();
+        material.set_uniform("torch_active", if player.alive { 1.0f32 } else { 0.0f32 });
+        material.set_uniform("torch_origin", vec2(player.pos.x, player.pos.y));
+        material.set_uniform("torch_facing", player.facing);
+        material.set_uniform(
+            "torch_range",
+            TORCH_RANGE * (1.0 + 0.015 * (time * 5.0).sin()),
+        );
+        material.set_uniform("torch_energy", TORCH_ENERGY * flicker);
+        material.set_uniform("torch_rgb", TORCH_RGB);
+        material.set_uniform("torch_edge_rgb", TORCH_EDGE_RGB);
+        material.set_uniform("torch_softness", TORCH_SOFTNESS);
+        material.set_uniform("point_softness", POINT_SOFTNESS);
+        material.set_uniform("self_radius", SELF_RADIUS);
+
+        material.set_uniform("light_count", self.light_count);
+        material.set_uniform_array("light_pos", &self.light_pos);
+        material.set_uniform_array("light_radius", &self.light_radius);
+        material.set_uniform_array("light_color", &self.light_color);
+        material.set_uniform_array("light_energy", &self.light_energy);
+        material.set_texture("light_data", self.light_data_texture.clone());
+        gl_use_material(material);
     }
 
     pub fn end_world(&self) {
         if self.world.is_some() {
             gl_use_default_material();
         }
+    }
+
+    /// Darken everything outside the player's vision cone with a full-screen
+    /// pass. Uses the torch-ray block of the same data texture.
+    pub fn draw_fog(&self, sim: &Sim, camera: &Camera) {
+        let Some(material) = &self.mask else {
+            return;
+        };
+        let player = sim.player();
+        let physical = physical_screen_size();
+        material.set_uniform("screen_size", physical);
+        material.set_uniform("viewport", camera.viewport);
+        material.set_uniform(
+            "player_screen",
+            camera.world_to_screen(vec2(player.pos.x, player.pos.y)),
+        );
+        material.set_uniform("camera_zoom", camera.zoom);
+        material.set_uniform("facing_angle", player.facing);
+        material.set_uniform("active", if player.alive { 1.0f32 } else { 0.0f32 });
+        material.set_uniform("show_self", if player.alive { 1.0f32 } else { 0.0f32 });
+        material.set_uniform("self_radius", SELF_RADIUS);
+        material.set_uniform("half_angle", HALF_ANGLE);
+        material.set_uniform("edge_softness", EDGE_SOFTNESS);
+        material.set_texture("light_data", self.light_data_texture.clone());
+        gl_use_material(material);
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), WHITE);
+        gl_use_default_material();
     }
 
     pub fn begin_additive(&self) {
@@ -226,97 +611,309 @@ impl Lighting {
         self.additive.is_some()
     }
 
-    fn rebuild(&mut self, level: &Level, sim: &Sim, camera: &Camera) {
-        self.collect_point_lights(level, sim);
-        let torch = torch_state(sim);
+    /// Additive halos around active lights and emissive objects. Cheap
+    /// bloom-lite without a render-target pass.
+    pub fn draw_glows(&self, camera: &Camera) {
+        if self.glows.is_empty() || self.additive.is_none() {
+            return;
+        }
 
-        let viewport = camera.viewport;
-        let width = LIGHT_MAP_WIDTH;
-        let height = LIGHT_MAP_HEIGHT;
-        let data = self.image.get_image_data_mut();
+        self.begin_additive();
+        for glow in &self.glows {
+            let center = camera.world_to_screen(glow.pos);
+            let radius = glow.radius * camera.zoom;
+            for band in 0..6 {
+                let t = band as f32 / 5.0;
+                let alpha = 0.030 * glow.energy * (1.0 - t * 0.5);
+                draw_circle(
+                    center.x,
+                    center.y,
+                    radius * (1.0 - t * 0.7),
+                    Color::new(glow.color.x, glow.color.y, glow.color.z, alpha),
+                );
+            }
+        }
+        self.end_additive();
+    }
 
-        for y in 0..height {
-            for x in 0..width {
-                let u = (x as f32 + 0.5) / width as f32;
-                let v = (y as f32 + 0.5) / height as f32;
-                let world = camera.screen_to_world(vec2(u * viewport.x, v * viewport.y));
+    /// Subtle blue-black vignette over the game view (not the HUD).
+    pub fn draw_vignette(&self) {
+        let Some(material) = &self.vignette else {
+            return;
+        };
+        material.set_uniform("screen_size", physical_screen_size());
+        material.set_uniform("strength", VIGNETTE_STRENGTH);
+        gl_use_material(material);
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), WHITE);
+        gl_use_default_material();
+    }
 
-                let mut light = Self::ambient_at(level, world);
-                if let Some(torch) = &torch {
-                    light += torch_light(torch, world);
-                }
-                for point in &self.point_lights {
-                    let amount = point_light_amount(point, world);
-                    if amount > 0.0 {
-                        light += point.color * (amount * point.energy);
-                    }
-                }
+    fn prepare(&mut self, sim: &Sim, dynamic_lights: bool) {
+        let player = sim.player();
+        let time = sim.tick() as f32 / 60.0;
 
-                let color = Color::new(light.x.min(1.6), light.y.min(1.6), light.z.min(1.6), 1.0);
-                data[y * width + x] = color.into();
+        // Dense render-only torch rays. Gameplay still uses the simulation's
+        // 128 rays, but the visual cone and shadows get a smoother fan.
+        if player.alive {
+            let origin = sky_sim::Vec2::new(player.pos.x, player.pos.y);
+            let step = (2.0 * HALF_ANGLE) / (RENDER_RAYS - 1) as f32;
+            let start = player.facing - HALF_ANGLE;
+            let world = sim.static_world();
+            for index in 0..RENDER_RAYS {
+                let angle = start + step * index as f32;
+                let direction = sky_sim::Vec2::new(angle.cos(), angle.sin());
+                let distance = world
+                    .raycast(origin, direction, VISION_RANGE)
+                    .unwrap_or(VISION_RANGE);
+                pack_distance(&mut self.light_data, index, distance);
             }
         }
 
-        self.light_map.update(&self.image);
-    }
+        self.glows.clear();
+        let mut active = 0usize;
 
-    fn ambient_at(level: &Level, world: Vec2) -> Vec3 {
-        for entity in &level.entities {
-            let Entity::CaveTunnel {
-                pos, width, height, ..
-            } = entity
-            else {
+        for entry in &self.point_lights {
+            if active >= MAX_LIGHTS || !light_seen(sim, entry.seen_kind, entry.seen_point) {
                 continue;
+            }
+
+            let light = &entry.light;
+            let animation = match entry.seen_kind {
+                "house" => 0.94 + 0.06 * (time * 7.3).sin(),
+                "cave" => 0.90 + 0.10 * (time * 2.1 + 0.7).sin(),
+                _ => 1.0,
             };
-            let left = pos.x - width * 0.5;
-            let right = pos.x + width * 0.5;
-            let top = pos.y - height;
-            let bottom = pos.y;
-            if world.x >= left && world.x <= right && world.y >= top && world.y <= bottom {
-                return CAVE_AMBIENT;
+            self.light_pos[active] = light.pos;
+            self.light_radius[active] = light.radius;
+            self.light_color[active] = light.color;
+            self.light_energy[active] = light.energy * animation;
+            for (ray, &distance) in light.distances.iter().enumerate().take(POINT_LIGHT_RAYS) {
+                let index = RENDER_RAYS + active * POINT_LIGHT_RAYS + ray;
+                pack_distance(&mut self.light_data, index, distance);
+            }
+            self.glows.push(Glow {
+                pos: light.pos,
+                radius: light.radius * 0.75,
+                color: light.color,
+                energy: light.energy * animation,
+            });
+            active += 1;
+        }
+
+        // Dynamic weapon lights: a flying fireball, its explosion, and the
+        // laser muzzle glow. These share the same slots as static lights.
+        if dynamic_lights {
+            let world = sim.static_world();
+            let mut dynamic: Vec<PointLight> = Vec::new();
+            for fireball in sim.gameplay().fireballs() {
+                let (radius, energy, color) = if fireball.exploded {
+                    let fade = fireball.explosion_fade();
+                    (
+                        FIREBALL_EXPLOSION_RADIUS * 3.0,
+                        1.4 * fade,
+                        Vec3::new(1.0, 0.55, 0.25),
+                    )
+                } else {
+                    (
+                        FIREBALL_EXPLOSION_RADIUS * 2.2,
+                        0.7,
+                        Vec3::new(1.0, 0.62, 0.30),
+                    )
+                };
+                if energy > 0.01 {
+                    dynamic.push(PointLight {
+                        pos: vec2(fireball.pos.x, fireball.pos.y),
+                        radius,
+                        color,
+                        energy,
+                        distances: Vec::new(),
+                    });
+                }
+            }
+            for laser in sim.gameplay().lasers() {
+                let energy = 0.55 * laser.alpha();
+                if energy > 0.01 {
+                    dynamic.push(PointLight {
+                        pos: vec2(laser.origin.x, laser.origin.y),
+                        radius: 96.0,
+                        color: Vec3::new(0.56, 0.965, 1.0),
+                        energy,
+                        distances: Vec::new(),
+                    });
+                }
+            }
+            for light in &mut dynamic {
+                if active >= MAX_LIGHTS {
+                    break;
+                }
+                cast_point_light(world, light);
+                self.light_pos[active] = light.pos;
+                self.light_radius[active] = light.radius;
+                self.light_color[active] = light.color;
+                self.light_energy[active] = light.energy;
+                for (ray, &distance) in light.distances.iter().enumerate().take(POINT_LIGHT_RAYS) {
+                    let index = RENDER_RAYS + active * POINT_LIGHT_RAYS + ray;
+                    pack_distance(&mut self.light_data, index, distance);
+                }
+                self.glows.push(Glow {
+                    pos: light.pos,
+                    radius: light.radius * 0.55,
+                    color: light.color,
+                    energy: light.energy,
+                });
+                active += 1;
             }
         }
-        AMBIENT
-    }
 
-    fn collect_point_lights(&mut self, level: &Level, sim: &Sim) {
-        self.point_lights.clear();
+        for slot in active..MAX_LIGHTS {
+            self.light_radius[slot] = 0.0;
+            self.light_energy[slot] = 0.0;
+        }
+        self.light_count = active as i32;
 
-        for entity in &level.entities {
-            match entity {
-                Entity::House { pos, height, .. } => {
-                    let base = vec2(pos.x, pos.y);
-                    if light_seen(sim, "house", base) {
-                        self.point_lights.push(PointLight {
-                            pos: base + vec2(0.0, -height + 70.0),
-                            radius: 256.0,
-                            color: LANTERN_RGB,
-                            energy: 0.82,
-                            distances: Vec::new(),
-                        });
-                    }
-                }
-                Entity::Cave { pos, width, .. } => {
-                    let base = vec2(pos.x, pos.y);
-                    if light_seen(sim, "cave", base) {
-                        self.point_lights.push(PointLight {
-                            pos: base + vec2(width * 0.18, -20.0),
-                            radius: 115.0,
-                            color: CRYSTAL_RGB,
-                            energy: 0.5,
-                            distances: Vec::new(),
-                        });
-                    }
-                }
-                _ => {}
+        for coin in sim.gameplay().coins() {
+            if !coin.taken {
+                self.glows.push(Glow {
+                    pos: vec2(coin.pos.x, coin.pos.y),
+                    radius: 12.0,
+                    color: Vec3::new(1.0, 0.792, 0.322),
+                    energy: 0.55,
+                });
             }
         }
+        for &pos in &self.goal_points {
+            self.glows.push(Glow {
+                pos,
+                radius: 22.0,
+                color: Vec3::new(1.0, 0.459, 0.4),
+                energy: 0.5,
+            });
+        }
 
-        let world = sim.static_world();
-        for light in &mut self.point_lights {
-            cast_point_light(world, light);
+        self.light_data_texture.update(&self.light_data);
+    }
+}
+
+fn physical_screen_size() -> Vec2 {
+    let dpi = screen_dpi_scale();
+    vec2(screen_width() * dpi, screen_height() * dpi)
+}
+
+fn world_uniforms() -> Vec<UniformDesc> {
+    vec![
+        UniformDesc::new("screen_size", UniformType::Float2),
+        UniformDesc::new("viewport", UniformType::Float2),
+        UniformDesc::new("camera_center", UniformType::Float2),
+        UniformDesc::new("camera_zoom", UniformType::Float1),
+        UniformDesc::new("ambient_sky", UniformType::Float3),
+        UniformDesc::new("ambient_ground", UniformType::Float3),
+        UniformDesc::new("level_min_y", UniformType::Float1),
+        UniformDesc::new("level_max_y", UniformType::Float1),
+        UniformDesc::new("cave_ambient", UniformType::Float3),
+        UniformDesc::new("cave_count", UniformType::Int1),
+        UniformDesc::new("cave_rects", UniformType::Float4).array(MAX_CAVES),
+        UniformDesc::new("torch_active", UniformType::Float1),
+        UniformDesc::new("torch_origin", UniformType::Float2),
+        UniformDesc::new("torch_facing", UniformType::Float1),
+        UniformDesc::new("torch_range", UniformType::Float1),
+        UniformDesc::new("torch_energy", UniformType::Float1),
+        UniformDesc::new("torch_rgb", UniformType::Float3),
+        UniformDesc::new("torch_edge_rgb", UniformType::Float3),
+        UniformDesc::new("torch_softness", UniformType::Float1),
+        UniformDesc::new("point_softness", UniformType::Float1),
+        UniformDesc::new("self_radius", UniformType::Float1),
+        UniformDesc::new("light_count", UniformType::Int1),
+        UniformDesc::new("light_pos", UniformType::Float2).array(MAX_LIGHTS),
+        UniformDesc::new("light_radius", UniformType::Float1).array(MAX_LIGHTS),
+        UniformDesc::new("light_color", UniformType::Float3).array(MAX_LIGHTS),
+        UniformDesc::new("light_energy", UniformType::Float1).array(MAX_LIGHTS),
+    ]
+}
+
+fn mask_uniforms() -> Vec<UniformDesc> {
+    vec![
+        UniformDesc::new("screen_size", UniformType::Float2),
+        UniformDesc::new("viewport", UniformType::Float2),
+        UniformDesc::new("player_screen", UniformType::Float2),
+        UniformDesc::new("camera_zoom", UniformType::Float1),
+        UniformDesc::new("facing_angle", UniformType::Float1),
+        UniformDesc::new("active", UniformType::Float1),
+        UniformDesc::new("show_self", UniformType::Float1),
+        UniformDesc::new("self_radius", UniformType::Float1),
+        UniformDesc::new("half_angle", UniformType::Float1),
+        UniformDesc::new("edge_softness", UniformType::Float1),
+    ]
+}
+
+/// Store a distance as a normalised 16-bit value across two RGBA8 channels.
+fn pack_distance(image: &mut Image, index: usize, distance: f32) {
+    let normalized = (distance / VISION_RANGE).clamp(0.0, 1.0);
+    let value = (normalized * 65535.0).round() as u32;
+    let offset = index * 4;
+    if offset + 3 < image.bytes.len() {
+        image.bytes[offset] = (value >> 8) as u8;
+        image.bytes[offset + 1] = (value & 0xff) as u8;
+        image.bytes[offset + 2] = 0;
+        image.bytes[offset + 3] = 255;
+    }
+}
+
+/// Static point lights in the level. Their shadow fans do not depend on sim
+/// state, so `Lighting::new` casts them once.
+fn collect_static_lights(level: &Level) -> Vec<StaticLight> {
+    let mut lights = Vec::new();
+    for entity in &level.entities {
+        match entity {
+            Entity::House { pos, height, .. } => {
+                let base = vec2(pos.x, pos.y);
+                lights.push(StaticLight {
+                    light: PointLight {
+                        pos: base + vec2(0.0, -height + 70.0),
+                        radius: 256.0,
+                        color: LANTERN_RGB,
+                        energy: 0.82,
+                        distances: Vec::new(),
+                    },
+                    seen_kind: "house",
+                    seen_point: base,
+                });
+            }
+            Entity::Cave { pos, width, .. } => {
+                let base = vec2(pos.x, pos.y);
+                lights.push(StaticLight {
+                    light: PointLight {
+                        pos: base + vec2(width * 0.18, -20.0),
+                        radius: 115.0,
+                        color: CRYSTAL_RGB,
+                        energy: 0.5,
+                        distances: Vec::new(),
+                    },
+                    seen_kind: "cave",
+                    seen_point: base,
+                });
+            }
+            _ => {}
         }
     }
+    lights
+}
+
+/// Cave tunnel footprint in world space. The shader checks only these
+/// rectangles instead of walking every level entity per fragment.
+fn collect_cave_bounds(level: &Level) -> Vec<(Vec2, Vec2)> {
+    let mut bounds = Vec::new();
+    for entity in &level.entities {
+        if let Entity::CaveTunnel {
+            pos, width, height, ..
+        } = entity
+        {
+            bounds.push((
+                vec2(pos.x - width * 0.5, pos.y - height),
+                vec2(pos.x + width * 0.5, pos.y),
+            ));
+        }
+    }
+    bounds
 }
 
 /// Cast a full ring of rays so the light can be clipped by geometry.
@@ -335,73 +932,6 @@ fn cast_point_light(world: &StaticWorld, light: &mut PointLight) {
     }
 }
 
-/// Radially attenuated light with soft shadow occlusion at the first wall.
-fn point_light_amount(point: &PointLight, world: Vec2) -> f32 {
-    let delta = world - point.pos;
-    let distance = delta.length();
-    if distance >= point.radius {
-        return 0.0;
-    }
-    let wall = circle_distance_at(&point.distances, delta.y.atan2(delta.x));
-    let occlusion = 1.0 - smoothstep(wall, wall + SHADOW_SOFTNESS, distance);
-    radial_falloff(distance / point.radius) * occlusion
-}
-
-/// Interpolate a 360° ray fan. Ray `i` points at `-PI + TAU * i / n`.
-fn circle_distance_at(distances: &[f32], angle: f32) -> f32 {
-    let count = distances.len();
-    if count == 0 {
-        return 0.0;
-    }
-    if count == 1 {
-        return distances[0];
-    }
-
-    let wrapped = wrap_angle(angle);
-    let t = (wrapped + std::f32::consts::PI) / std::f32::consts::TAU * count as f32;
-    let base = t.floor();
-    let index0 = (base as isize).rem_euclid(count as isize) as usize;
-    let index1 = (index0 + 1) % count;
-    let frac = t - base;
-    distances[index0] * (1.0 - frac) + distances[index1] * frac
-}
-
-fn torch_light(torch: &Torch, world: Vec2) -> Vec3 {
-    let delta = world - torch.origin;
-    let distance = delta.length();
-    if distance >= TORCH_RANGE {
-        return Vec3::ZERO;
-    }
-
-    let mut amount = 0.0;
-    let rel = wrap_angle(delta.y.atan2(delta.x) - torch.facing);
-    if rel.abs() <= HALF_ANGLE {
-        let wall = distance_at(&torch.distances, HALF_ANGLE, rel);
-        let occlusion = 1.0 - smoothstep(wall, wall + 6.0, distance);
-        let edge = edge_visibility(rel, HALF_ANGLE, 0.45);
-        let radial = torch_falloff(distance / TORCH_RANGE);
-        amount = radial * edge * occlusion;
-    }
-
-    // Small halo around the player, matching the near-glow in the torch texture.
-    let near = 1.0 - smoothstep(SELF_RADIUS * 0.8, SELF_RADIUS, distance);
-    amount = amount.max(near * 0.55);
-
-    TORCH_RGB * (amount * TORCH_ENERGY)
-}
-
-fn torch_state(sim: &Sim) -> Option<Torch> {
-    let player = sim.player();
-    if !player.alive {
-        return None;
-    }
-    Some(Torch {
-        origin: vec2(player.pos.x, player.pos.y),
-        facing: player.facing,
-        distances: sim.vision_distances().to_vec(),
-    })
-}
-
 fn light_seen(sim: &Sim, kind: &str, base: Vec2) -> bool {
     let point = sky_sim::Vec2::new(base.x, base.y - 1.0);
     sim.fog_memory()
@@ -410,75 +940,38 @@ fn light_seen(sim: &Sim, kind: &str, base: Vec2) -> bool {
         .any(|entry| entry.kind == kind && entry.seen && entry.bounds.contains_point(point))
 }
 
-/// Torch texture falloff: full brightness to 65% of the range, then a linear
-/// fade to zero. Mirrors `_build_cone_texture()` in `scripts/vision.gd`.
-fn torch_falloff(t: f32) -> f32 {
-    let fade = if t <= 0.65 {
-        1.0
-    } else {
-        ((1.0 - t) / 0.35).clamp(0.0, 1.0)
-    };
-    let core = 0.45 + 0.55 * (1.0 - t);
-    fade * core
-}
-
-/// Godot's `light_radial.tres`: 1.0 at the centre, 0.55 at 42%, 0 at the edge.
-fn radial_falloff(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    if t <= 0.42 {
-        1.0 - (1.0 - 0.55) * (t / 0.42)
-    } else {
-        0.55 * (1.0 - (t - 0.42) / 0.58)
-    }
-}
-
-fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-    if edge1 <= edge0 {
-        return if x < edge0 { 0.0 } else { 1.0 };
-    }
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn radial_falloff_matches_the_godot_gradient() {
-        assert!((radial_falloff(0.0) - 1.0).abs() < 0.001);
-        assert!((radial_falloff(0.42) - 0.55).abs() < 0.001);
-        assert!(radial_falloff(1.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn torch_fades_out_at_its_range() {
-        assert!((torch_falloff(0.0) - 1.0).abs() < 0.001);
-        assert!(torch_falloff(1.0).abs() < 0.001);
-        assert!(torch_falloff(0.8) < torch_falloff(0.4));
-    }
-
-    #[test]
-    fn circle_distance_at_wraps_and_interpolates() {
-        // Rays at -PI, -PI/2, 0, PI/2.
-        let distances = [10.0, 20.0, 30.0, 40.0];
-        assert!((circle_distance_at(&distances, 0.0) - 30.0).abs() < 1e-3);
-        assert!((circle_distance_at(&distances, -std::f32::consts::PI) - 10.0).abs() < 1e-3);
-        assert!((circle_distance_at(&distances, std::f32::consts::PI) - 10.0).abs() < 1e-3);
-        assert!((circle_distance_at(&distances, std::f32::consts::FRAC_PI_2) - 40.0).abs() < 1e-3);
+    fn packed_distances_round_trip_with_subpixel_error() {
+        let mut image =
+            Image::gen_image_color(LIGHT_DATA_WIDTH as u16, 1, Color::new(0.0, 0.0, 0.0, 1.0));
+        for (index, distance) in [0.0, 1.0, 520.0, 1600.0, 4096.0].iter().enumerate() {
+            pack_distance(&mut image, index, *distance);
+            let hi = image.bytes[index * 4] as u32;
+            let lo = image.bytes[index * 4 + 1] as u32;
+            let decoded = (hi * 256 + lo) as f32 / 65535.0 * VISION_RANGE;
+            assert!(
+                (decoded - distance).abs() < 0.1,
+                "packed {distance} became {decoded}"
+            );
+        }
     }
 
     #[test]
     fn moonlight_is_weak_and_cold_and_does_not_light_the_cave() {
-        let ambient = AMBIENT;
-        assert!(
-            ambient.z > ambient.x,
-            "moonlight should be cool: {ambient:?}"
-        );
-        assert!(
-            ambient.length() < 0.4,
-            "moonlight should be weak: {ambient:?}"
-        );
+        for ambient in [AMBIENT_GROUND, AMBIENT_SKY] {
+            assert!(
+                ambient.z > ambient.x,
+                "moonlight should be cool: {ambient:?}"
+            );
+            assert!(
+                ambient.length() < 0.4,
+                "moonlight should be weak: {ambient:?}"
+            );
+        }
 
         let level = Level::from_path(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -486,57 +979,23 @@ mod tests {
         ))
         .expect("level1.json should load");
 
-        assert_eq!(
-            Lighting::ambient_at(&level, vec2(1200.0, 800.0)),
-            CAVE_AMBIENT
-        );
-        assert_eq!(Lighting::ambient_at(&level, vec2(1200.0, 600.0)), AMBIENT);
+        let bounds = collect_cave_bounds(&level);
+        assert!(!bounds.is_empty(), "level1 should have a cave tunnel");
+        let (min, max) = bounds[0];
+        assert!(min.y < max.y && min.x < max.x);
+        assert_eq!(CAVE_AMBIENT, Vec3::ZERO);
     }
 
     #[test]
-    fn point_light_is_blocked_by_a_wall() {
-        use sky_sim::{Bounds, Entity, LevelWorld, Point};
-
-        let level = Level {
-            format: 1,
-            name: "light_test".to_string(),
-            world: LevelWorld {
-                bounds: Bounds {
-                    min: Point::new(-500.0, -500.0),
-                    max: Point::new(500.0, 500.0),
-                },
-                kill_plane_y: 1000.0,
-                gravity: 1500.0,
-            },
-            player_spawn: Point::new(0.0, 0.0),
-            entities: vec![Entity::Platform {
-                name: "Wall".to_string(),
-                pos: Point::new(100.0, 0.0),
-                size: Point::new(20.0, 200.0),
-                casts_shadow: true,
-            }],
-        };
-        let world = StaticWorld::from_level(&level);
-        let mut light = PointLight {
-            pos: vec2(0.0, 0.0),
-            radius: 200.0,
-            color: Vec3::ONE,
-            energy: 1.0,
-            distances: Vec::new(),
-        };
-        cast_point_light(&world, &mut light);
-
-        assert!(
-            point_light_amount(&light, vec2(50.0, 0.0)) > 0.1,
-            "the point in front of the wall should be lit"
-        );
-        assert!(
-            point_light_amount(&light, vec2(150.0, 0.0)) < 0.001,
-            "the point behind the wall should be dark"
-        );
-        assert!(
-            point_light_amount(&light, vec2(0.0, 150.0)) > 0.1,
-            "the clear direction should stay lit"
-        );
+    fn static_lights_are_collected_from_level1() {
+        let level = Level::from_path(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../levels/level1.json"
+        ))
+        .expect("level1.json should load");
+        let lights = collect_static_lights(&level);
+        assert_eq!(lights.len(), 2, "level1 has a lantern and a crystal");
+        assert!(lights.iter().any(|light| light.seen_kind == "house"));
+        assert!(lights.iter().any(|light| light.seen_kind == "cave"));
     }
 }
