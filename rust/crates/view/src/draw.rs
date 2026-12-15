@@ -7,7 +7,7 @@
 
 use macroquad::prelude::*;
 use sky_sim::level::{Entity, LevelEntry};
-use sky_sim::{Goblin, Level, Sim, SpiderState, FIREBALL_EXPLOSION_RADIUS};
+use sky_sim::{Goblin, ItemKind, Level, Sim, SpiderState, FIREBALL_EXPLOSION_RADIUS};
 
 use crate::camera::Camera;
 use crate::lighting::Lighting;
@@ -131,7 +131,9 @@ pub fn draw_frame(
     }
     if hud {
         draw_hud(sim, camera, flags);
+        draw_inventory_hud(sim, camera);
     }
+    draw_steal_prompt(sim, camera);
     draw_goblin_dialogue(sim, camera);
 
     if !sim.player().alive {
@@ -902,6 +904,10 @@ fn draw_gameplay(sim: &Sim, camera: &Camera) {
             continue;
         }
         draw_spider(camera, spider);
+    }
+
+    for drop in sim.gameplay().dropped_items() {
+        draw_dropped_item(camera, drop, time);
     }
 
     for goblin in sim.goblins().all() {
@@ -1749,6 +1755,78 @@ fn draw_goal(camera: &Camera, pos: sky_sim::Point) {
     );
 }
 
+fn draw_dropped_item(camera: &Camera, drop: &sky_sim::DroppedItem, time: f32) {
+    let bob = if drop.landed {
+        (time * 3.2 + drop.pos.x * 0.05).sin() * 1.5
+    } else {
+        0.0
+    };
+    let center = vec2(drop.pos.x, drop.pos.y + bob);
+    let pulse = if drop.landed {
+        1.0 + 0.12 * (time * 4.0).sin()
+    } else {
+        1.0
+    };
+    let glow = match drop.item {
+        ItemKind::Coin => Color::new(1.0, 0.79, 0.32, 0.1),
+        ItemKind::Torch => Color::new(1.0, 0.58, 0.22, 0.12),
+        ItemKind::Poison => Color::new(0.42, 0.84, 0.36, 0.14),
+    };
+    draw_circle_world(camera, center, 15.0 * pulse, glow);
+
+    match drop.item {
+        ItemKind::Coin => {
+            draw_circle_world(camera, center, 7.0, COIN_BODY);
+            draw_circle_world(camera, center + vec2(-2.0, -2.0), 2.5, COIN_SHINE);
+        }
+        ItemKind::Torch => {
+            fill_rect_world(
+                camera,
+                sky_sim::Vec2::new(center.x, center.y + 3.0),
+                sky_sim::Vec2::new(4.0, 14.0),
+                Color::new(0.361, 0.239, 0.145, 1.0),
+            );
+            fill_poly_world(
+                camera,
+                &[
+                    center + vec2(-6.0, -4.0),
+                    center + vec2(0.0, -16.0),
+                    center + vec2(6.0, -4.0),
+                ],
+                Color::new(1.0, 0.58, 0.22, 1.0),
+            );
+            fill_poly_world(
+                camera,
+                &[
+                    center + vec2(-3.0, -4.0),
+                    center + vec2(0.0, -11.0),
+                    center + vec2(3.0, -4.0),
+                ],
+                Color::new(1.0, 0.933, 0.6, 1.0),
+            );
+        }
+        ItemKind::Poison => {
+            let green = Color::new(0.42, 0.84, 0.36, 1.0);
+            draw_circle_world(camera, center + vec2(0.0, 2.0), 7.0, green);
+            fill_poly_world(
+                camera,
+                &[
+                    center + vec2(-5.0, 0.0),
+                    center + vec2(0.0, -10.0),
+                    center + vec2(5.0, 0.0),
+                ],
+                green,
+            );
+            draw_circle_world(
+                camera,
+                center + vec2(-2.0, 0.0),
+                2.0,
+                Color::new(0.82, 1.0, 0.74, 0.9),
+            );
+        }
+    }
+}
+
 fn draw_spider(camera: &Camera, spider: &sky_sim::Spider) {
     let body = vec2(spider.pos.x, spider.pos.y);
     // The silk stays anchored to the ceiling even after the spider drops.
@@ -2124,6 +2202,38 @@ fn draw_weapons(sim: &Sim, camera: &Camera) {
     }
 }
 
+fn draw_steal_prompt(sim: &Sim, camera: &Camera) {
+    let Some(prompt) = sim.steal_prompt() else {
+        return;
+    };
+    let ui = camera.ui_scale();
+    let action = if prompt.loot { "take" } else { "steal" };
+    let label = format!("X: {action} {}", prompt.item.label());
+    let size = (17.0 * ui).max(10.0);
+    let width = measure_text(&label, None, size.round() as u16, 1.0).width + 26.0 * ui;
+    let height = 30.0 * ui;
+    let anchor = camera.world_to_screen(vec2(prompt.pos.x, prompt.pos.y));
+    let x = (anchor.x - width * 0.5).clamp(8.0, (screen_width() - width - 8.0).max(8.0));
+    let y =
+        (anchor.y - height * 1.5 - 26.0 * ui).clamp(8.0, (screen_height() - height - 8.0).max(8.0));
+    draw_rectangle(x, y, width, height, Color::new(0.02, 0.031, 0.059, 0.8));
+    draw_rectangle_lines(
+        x,
+        y,
+        width,
+        height,
+        1.0 * ui,
+        Color::new(0.68, 0.9, 0.66, 0.5),
+    );
+    draw_text(
+        &label,
+        x + 13.0 * ui,
+        y + 21.0 * ui,
+        size,
+        Color::new(0.82, 0.96, 0.8, 0.95),
+    );
+}
+
 fn draw_goblin_dialogue(sim: &Sim, camera: &Camera) {
     let goblins = sim.goblins();
     if let Some(line) = goblins.active_line() {
@@ -2250,6 +2360,104 @@ fn wrap_dialogue_text(text: &str, font_size: u16, max_width: f32) -> Vec<String>
     lines
 }
 
+fn draw_inventory_hud(sim: &Sim, camera: &Camera) {
+    let inventory = &sim.player().inventory;
+    let ui = camera.ui_scale();
+    let width = 236.0 * ui;
+    let padding = 12.0 * ui;
+    let header = 26.0 * ui;
+    let row_height = 28.0 * ui;
+    let rows = inventory.items().len().max(1) as f32;
+    let height = padding * 2.0 + header + rows * row_height;
+    let x = screen_width() - width - 14.0 * ui;
+    let y = 14.0 * ui;
+
+    draw_rectangle(x, y, width, height, Color::new(0.02, 0.031, 0.059, 0.74));
+    draw_rectangle_lines(
+        x,
+        y,
+        width,
+        height,
+        1.0 * ui,
+        Color::new(1.0, 0.792, 0.6, 0.32),
+    );
+    draw_text(
+        "INVENTORY",
+        x + padding,
+        y + padding + 15.0 * ui,
+        16.0 * ui,
+        Color::new(1.0, 0.792, 0.6, 0.95),
+    );
+
+    let mut row_y = y + padding + header;
+    if inventory.is_empty() {
+        draw_text("empty", x + padding, row_y + 18.0 * ui, 16.0 * ui, UI_DIM);
+        return;
+    }
+
+    for stack in inventory.items() {
+        draw_item_icon(x + padding + 8.0 * ui, row_y + 12.0 * ui, stack.kind, ui);
+        draw_text(
+            format!("{}  x{}", item_label(stack.kind), stack.count),
+            x + padding + 27.0 * ui,
+            row_y + 19.0 * ui,
+            17.0 * ui,
+            UI_TEXT,
+        );
+        row_y += row_height;
+    }
+}
+
+fn draw_item_icon(x: f32, y: f32, kind: ItemKind, ui: f32) {
+    let r = 7.0 * ui;
+    match kind {
+        ItemKind::Coin => {
+            draw_circle(x, y, r, COIN_BODY);
+            draw_circle(x - r * 0.25, y - r * 0.25, r * 0.35, COIN_SHINE);
+        }
+        ItemKind::Torch => {
+            draw_rectangle(
+                x - r * 0.18,
+                y - r * 0.15,
+                r * 0.36,
+                r * 1.15,
+                Color::new(0.361, 0.239, 0.145, 1.0),
+            );
+            draw_triangle(
+                vec2(x - r * 0.55, y - r * 0.15),
+                vec2(x, y - r * 1.35),
+                vec2(x + r * 0.55, y - r * 0.15),
+                Color::new(1.0, 0.58, 0.22, 1.0),
+            );
+            draw_triangle(
+                vec2(x - r * 0.28, y - r * 0.15),
+                vec2(x, y - r * 0.95),
+                vec2(x + r * 0.28, y - r * 0.15),
+                Color::new(1.0, 0.933, 0.6, 1.0),
+            );
+        }
+        ItemKind::Poison => {
+            let green = Color::new(0.42, 0.84, 0.36, 1.0);
+            draw_circle(x, y + r * 0.2, r * 0.85, green);
+            draw_triangle(
+                vec2(x - r * 0.55, y + r * 0.1),
+                vec2(x, y - r * 1.1),
+                vec2(x + r * 0.55, y + r * 0.1),
+                green,
+            );
+            draw_circle(x - r * 0.25, y, r * 0.22, Color::new(0.82, 1.0, 0.74, 0.9));
+        }
+    }
+}
+
+fn item_label(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Coin => "Coin",
+        ItemKind::Torch => "Torch",
+        ItemKind::Poison => "Poison",
+    }
+}
+
 fn draw_hud(sim: &Sim, camera: &Camera, flags: &SceneFlags) {
     let player = sim.player();
     let stats = sim.memory_stats();
@@ -2331,7 +2539,7 @@ fn draw_hud(sim: &Sim, camera: &Camera, flags: &SceneFlags) {
         UI_DIM,
     );
 
-    let help = "A/D move · Space jump · E/LMB shoot · Q talk · 1/2 weapon · T torch · R restart · Esc menu";
+    let help = "A/D move · Space jump · E/LMB shoot · Q talk · X steal/loot · 1/2 weapon · T torch · R restart · Esc menu";
     draw_text(help, x, screen_height() - 16.0 * ui, 18.0 * ui, UI_DIM);
 }
 

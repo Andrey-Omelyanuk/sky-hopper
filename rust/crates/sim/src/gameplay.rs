@@ -14,6 +14,7 @@ use glam::Vec2;
 use crate::fog::{DynamicMemory, FogMemory};
 use crate::geometry::Rect;
 use crate::input::{InputFrame, Weapon};
+use crate::inventory::{Inventory, ItemKind};
 use crate::level::{Entity, Level, Point};
 use crate::player::PlayerState;
 use crate::world::StaticWorld;
@@ -29,6 +30,10 @@ pub const GOAL_HALF: Vec2 = Vec2::new(36.0, 75.0);
 pub const GOAL_CENTER_OFFSET_Y: f32 = -75.0;
 /// Pause after death before the player is placed back at the spawn point.
 pub const RESPAWN_DELAY: f32 = 0.35;
+/// Falling loot tuning.
+pub const DROP_GRAVITY: f32 = 1400.0;
+pub const DROP_MAX_FALL_SPEED: f32 = 900.0;
+pub const DROP_RADIUS: f32 = 7.0;
 /// Grace period after respawning, matching `spawn_invulnerability`.
 pub const SPAWN_INVULNERABILITY: f32 = 0.8;
 
@@ -98,6 +103,26 @@ pub struct CoinState {
     pub collected_tick: Option<u64>,
 }
 
+/// Loot that fell out of a dead creature and is falling to the floor.
+#[derive(Debug, Clone)]
+pub struct DroppedItem {
+    pub item: ItemKind,
+    pub pos: Vec2,
+    pub velocity: Vec2,
+    pub landed: bool,
+}
+
+impl DroppedItem {
+    pub fn new(item: ItemKind, pos: Vec2) -> Self {
+        Self {
+            item,
+            pos,
+            velocity: Vec2::ZERO,
+            landed: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Spider {
     pub entity_id: u64,
@@ -112,13 +137,23 @@ pub struct Spider {
     fall_gravity: f32,
     max_fall_speed: f32,
     recover_delay: f32,
-    climb_speed: f32,
+    pub climb_speed: f32,
+    /// Loot carried by the spider; falls out as a drop when it dies.
+    pub inventory: Inventory,
 }
 
 impl Spider {
     fn set_state(&mut self, state: SpiderState) {
         self.state = state;
         self.state_time = 0.0;
+    }
+
+    pub fn loot_item(&mut self) -> Option<ItemKind> {
+        self.inventory.take_one()
+    }
+
+    pub fn is_dead(&self) -> bool {
+        self.state == SpiderState::Dead
     }
 }
 
@@ -129,6 +164,8 @@ pub struct Gameplay {
     spikes: Vec<Rect>,
     spiders: Vec<Spider>,
     goals: Vec<Rect>,
+    drops: Vec<DroppedItem>,
+    kill_plane_y: f32,
     pub coins_taken: usize,
     pub coins_total: usize,
     pub deaths: usize,
@@ -192,6 +229,7 @@ impl Gameplay {
                         max_fall_speed: *max_fall_speed,
                         recover_delay: *recover_delay,
                         climb_speed: *climb_speed,
+                        inventory: Inventory::with_item(ItemKind::Poison, 1),
                     });
                 }
                 _ => {}
@@ -205,6 +243,8 @@ impl Gameplay {
             spikes,
             spiders,
             goals,
+            drops: Vec::new(),
+            kill_plane_y: level.world.kill_plane_y,
             coins_taken: 0,
             coins_total,
             deaths: 0,
@@ -256,6 +296,42 @@ impl Gameplay {
             .count()
     }
 
+    /// Nearest spider with items to steal or loot within `radius`.
+    pub fn nearest_spider_with_items(&self, origin: Vec2, radius: f32) -> Option<(usize, f32)> {
+        self.spiders
+            .iter()
+            .enumerate()
+            .filter(|(_, spider)| !spider.inventory.is_empty())
+            .map(|(index, spider)| (index, (spider.pos - origin).length()))
+            .filter(|(_, distance)| *distance <= radius)
+            .min_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+    }
+
+    pub fn loot_spider(&mut self, index: usize) -> Option<ItemKind> {
+        self.spiders.get_mut(index)?.loot_item()
+    }
+
+    pub fn dropped_items(&self) -> &[DroppedItem] {
+        &self.drops
+    }
+
+    /// Nearest fallen item within `radius`.
+    pub fn nearest_dropped_item(&self, origin: Vec2, radius: f32) -> Option<(usize, f32)> {
+        self.drops
+            .iter()
+            .enumerate()
+            .map(|(index, drop)| (index, (drop.pos - origin).length()))
+            .filter(|(_, distance)| *distance <= radius)
+            .min_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+    }
+
+    pub fn take_dropped_item(&mut self, index: usize) -> Option<ItemKind> {
+        if index >= self.drops.len() {
+            return None;
+        }
+        Some(self.drops.remove(index).item)
+    }
+
     /// Advance hazards and contacts by one fixed tick.
     ///
     /// Must run after the player has moved and before vision/fog, so a coin
@@ -269,6 +345,15 @@ impl Gameplay {
         world: &StaticWorld,
         fog: &mut FogMemory,
     ) {
+        // Poison from a spider bite counts down while the player is alive and
+        // becomes the cause of death when it runs out.
+        if player.alive && player.poison > 0.0 {
+            player.poison = (player.poison - dt).max(0.0);
+            if player.poison <= 0.0 {
+                player.kill();
+            }
+        }
+
         // The fall-through-the-kill-plane death happens inside the player
         // step; detect the alive -> dead transition exactly once.
         if self.was_alive && !player.alive {
@@ -278,6 +363,7 @@ impl Gameplay {
 
         self.update_spiders(dt, player, world);
         self.update_weapons(dt, input, player, world, fog);
+        self.update_drops(dt, world);
 
         if !player.alive {
             self.was_alive = false;
@@ -304,6 +390,7 @@ impl Gameplay {
                 coin.collected_tick = Some(tick);
                 fog.set_present(coin.entity_id, false);
                 self.coins_taken += 1;
+                player.inventory.add_one(ItemKind::Coin);
             }
         }
 
@@ -316,12 +403,17 @@ impl Gameplay {
                 spider.state != SpiderState::Dead
                     && circle_rect_overlap(spider.pos, SPIDER_BODY_RADIUS, &player_rect)
             });
-            if spike_hit || spider_hit {
+            if spike_hit {
                 player.kill();
                 self.deaths += 1;
                 self.respawn_timer = RESPAWN_DELAY;
                 self.was_alive = false;
                 return;
+            }
+            // A spider bite injects venom once; the poison timer then runs
+            // out even if the spider is still touching the player.
+            if spider_hit && !player.is_poisoned() {
+                player.apply_poison();
             }
         }
 
@@ -463,13 +555,50 @@ impl Gameplay {
     }
 
     fn kill_spider(&mut self, index: usize, fog: &mut FogMemory) {
-        let spider = &mut self.spiders[index];
-        if spider.state == SpiderState::Dead {
-            return;
+        let (entity_id, pos, items) = {
+            let spider = &mut self.spiders[index];
+            if spider.state == SpiderState::Dead {
+                return;
+            }
+            spider.state = SpiderState::Dead;
+            spider.velocity = Vec2::ZERO;
+            let mut items = Vec::new();
+            while let Some(item) = spider.inventory.take_one() {
+                items.push(item);
+            }
+            (spider.entity_id, spider.pos, items)
+        };
+        fog.set_present(entity_id, false);
+        let count = items.len();
+        for (offset, item) in items.into_iter().enumerate() {
+            let spread = if count > 1 {
+                (offset as f32 - (count - 1) as f32 * 0.5) * 16.0
+            } else {
+                0.0
+            };
+            self.drops
+                .push(DroppedItem::new(item, pos + Vec2::new(spread, 0.0)));
         }
-        spider.state = SpiderState::Dead;
-        spider.velocity = Vec2::ZERO;
-        fog.set_present(spider.entity_id, false);
+    }
+
+    fn update_drops(&mut self, dt: f32, world: &StaticWorld) {
+        for drop in &mut self.drops {
+            if drop.landed {
+                continue;
+            }
+            drop.velocity.y = (drop.velocity.y + DROP_GRAVITY * dt).min(DROP_MAX_FALL_SPEED);
+            let step = drop.velocity.y * dt;
+            let probe = step + DROP_RADIUS;
+            if let Some(t) = world.raycast(drop.pos, Vec2::Y, probe) {
+                drop.pos.y += (t - DROP_RADIUS).max(0.0);
+                drop.velocity = Vec2::ZERO;
+                drop.landed = true;
+            } else {
+                drop.pos.y += step;
+            }
+        }
+        let kill_plane_y = self.kill_plane_y;
+        self.drops.retain(|drop| drop.pos.y <= kill_plane_y);
     }
 
     fn update_spiders(&mut self, dt: f32, player: &PlayerState, world: &StaticWorld) {

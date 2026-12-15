@@ -30,6 +30,9 @@ pub struct InputFrame {
     pub shoot: bool,
     #[serde(default)]
     pub interact: bool,
+    /// Steal from a nearby living creature or loot a nearby corpse.
+    #[serde(default)]
+    pub steal: bool,
     #[serde(default)]
     pub weapon: Weapon,
 }

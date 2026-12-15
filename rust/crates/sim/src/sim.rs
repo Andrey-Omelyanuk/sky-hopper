@@ -12,6 +12,7 @@ use crate::fog::{FogMemory, MemoryStats};
 use crate::gameplay::Gameplay;
 use crate::goblins::Goblins;
 use crate::input::InputFrame;
+use crate::inventory::{ItemKind, STEAL_RADIUS};
 use crate::level::Level;
 use crate::player::{MovementConfig, PlayerState};
 use crate::vision::Vision;
@@ -76,6 +77,50 @@ struct GoblinsRes(Goblins);
 #[derive(Resource, Default)]
 struct ScratchRes(Vec<u32>);
 
+#[derive(Resource, Default)]
+struct StealRes {
+    prev: bool,
+}
+
+/// What the player can steal or loot right now, used for the HUD prompt.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StealPrompt {
+    pub pos: Vec2,
+    pub item: ItemKind,
+    pub loot: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum StealTarget {
+    Goblin(usize),
+    Spider(usize),
+    Drop(usize),
+}
+
+fn nearest_steal_target(
+    player_pos: Vec2,
+    goblins: &Goblins,
+    gameplay: &Gameplay,
+) -> Option<(StealTarget, f32)> {
+    let mut best: Option<(StealTarget, f32)> = None;
+    let mut consider = |target: StealTarget, distance: f32| {
+        if best.is_none_or(|(_, closest)| distance < closest) {
+            best = Some((target, distance));
+        }
+    };
+
+    if let Some((index, distance)) = goblins.nearest_with_items(player_pos, STEAL_RADIUS) {
+        consider(StealTarget::Goblin(index), distance);
+    }
+    if let Some((index, distance)) = gameplay.nearest_spider_with_items(player_pos, STEAL_RADIUS) {
+        consider(StealTarget::Spider(index), distance);
+    }
+    if let Some((index, distance)) = gameplay.nearest_dropped_item(player_pos, STEAL_RADIUS) {
+        consider(StealTarget::Drop(index), distance);
+    }
+    best
+}
+
 fn advance_clock(mut clock: ResMut<SimClock>) {
     let dt = clock.dt;
     clock.tick += 1;
@@ -127,6 +172,33 @@ fn goblins_tick(
     mut goblins: ResMut<GoblinsRes>,
 ) {
     goblins.0.tick(clock.dt as f32, input.0, &player.0);
+}
+
+fn steal_tick(
+    input: Res<InputRes>,
+    mut player: ResMut<PlayerRes>,
+    mut gameplay: ResMut<GameplayRes>,
+    mut goblins: ResMut<GoblinsRes>,
+    mut steal: ResMut<StealRes>,
+) {
+    let pressed = input.0.steal && !steal.prev;
+    steal.prev = input.0.steal;
+    if !pressed || !player.0.alive {
+        return;
+    }
+
+    let Some((target, _)) = nearest_steal_target(player.0.pos, &goblins.0, &gameplay.0) else {
+        return;
+    };
+    let item = match target {
+        StealTarget::Goblin(index) => goblins.0.steal_from(index),
+        StealTarget::Spider(index) => gameplay.0.loot_spider(index),
+        StealTarget::Drop(index) => gameplay.0.take_dropped_item(index),
+    };
+
+    if let Some(item) = item {
+        player.0.inventory.add_one(item);
+    }
 }
 
 fn vision_tick(player: Res<PlayerRes>, world: Res<StaticWorldRes>, mut vision: ResMut<VisionRes>) {
@@ -187,14 +259,16 @@ impl Sim {
         world.insert_resource(GoblinsRes(Goblins::from_level(level)));
         world.insert_resource(InputRes(InputFrame::default()));
         world.insert_resource(ScratchRes::default());
+        world.insert_resource(StealRes::default());
 
         let mut schedule = Schedule::default();
         schedule.add_systems(
             (
                 player_tick,
                 gameplay_tick,
-                drips_tick,
                 goblins_tick,
+                steal_tick,
+                drips_tick,
                 vision_tick,
                 fog_tick,
                 advance_clock,
@@ -280,6 +354,42 @@ impl Sim {
         &self.world.resource::<GoblinsRes>().0
     }
 
+    /// Nearest creature the player can steal from or loot within reach.
+    pub fn steal_prompt(&self) -> Option<StealPrompt> {
+        let player = self.player();
+        if !player.alive {
+            return None;
+        }
+        let (target, _) = nearest_steal_target(player.pos, self.goblins(), self.gameplay())?;
+        let prompt = match target {
+            StealTarget::Goblin(index) => {
+                let goblin = &self.goblins().all()[index];
+                StealPrompt {
+                    pos: goblin.pos,
+                    item: goblin.inventory.first_kind()?,
+                    loot: false,
+                }
+            }
+            StealTarget::Spider(index) => {
+                let spider = &self.gameplay().spiders()[index];
+                StealPrompt {
+                    pos: spider.pos,
+                    item: spider.inventory.first_kind()?,
+                    loot: false,
+                }
+            }
+            StealTarget::Drop(index) => {
+                let drop = &self.gameplay().dropped_items()[index];
+                StealPrompt {
+                    pos: drop.pos,
+                    item: drop.item,
+                    loot: true,
+                }
+            }
+        };
+        Some(prompt)
+    }
+
     /// Test/debug helper: place the player in a specific spot without a replay.
     pub fn set_player_position(&mut self, pos: Vec2) {
         let mut player = self.world.resource_mut::<PlayerRes>();
@@ -289,6 +399,7 @@ impl Sim {
         player.0.alive = true;
         player.0.coyote = 0.0;
         player.0.jump_buffer = 0.0;
+        player.0.poison = 0.0;
     }
 
     pub fn set_memory_present(&mut self, id: u64, present: bool) {

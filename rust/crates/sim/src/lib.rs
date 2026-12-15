@@ -11,6 +11,7 @@ pub mod gameplay;
 pub mod geometry;
 pub mod goblins;
 pub mod input;
+pub mod inventory;
 pub mod level;
 pub mod player;
 pub mod replay;
@@ -25,13 +26,14 @@ pub use drips::{Drip, Drips};
 pub use editor::{LevelEditor, PaletteKind};
 pub use fog::{FogMemory, MemoryStats};
 pub use gameplay::{
-    CoinState, Fireball, Gameplay, LaserBeam, Spider, SpiderState, FIREBALL_EXPLOSION_DURATION,
-    FIREBALL_EXPLOSION_RADIUS, LASER_LIFETIME,
+    CoinState, DroppedItem, Fireball, Gameplay, LaserBeam, Spider, SpiderState, DROP_RADIUS,
+    FIREBALL_EXPLOSION_DURATION, FIREBALL_EXPLOSION_RADIUS, LASER_LIFETIME,
 };
 pub use geometry::{ray_rect_t, Rect};
 pub use glam::Vec2;
 pub use goblins::{Goblin, GoblinMode, Goblins};
 pub use input::{InputFrame, Weapon};
+pub use inventory::{Inventory, ItemKind, ItemStack, STEAL_RADIUS};
 pub use level::{
     levels_dir, Bounds, DialogueLine, Entity, Level, LevelEntry, LevelManifest, LevelWorld, Point,
     Result,
@@ -39,7 +41,7 @@ pub use level::{
 pub use player::{MovementConfig, PlayerState, PLAYER_SIZE};
 pub use replay::{Replay, ReplayCursor, ReplayFrame};
 pub use scenario::{with_synthetic, SyntheticOptions};
-pub use sim::{LevelMeta, Sim, SimClock};
+pub use sim::{LevelMeta, Sim, SimClock, StealPrompt};
 pub use spatial::SpatialGrid;
 pub use trace::{MovementSummary, PlayerFrame};
 pub use vision::Vision;

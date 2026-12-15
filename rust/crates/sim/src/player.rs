@@ -8,10 +8,13 @@ use glam::Vec2;
 
 use crate::geometry::Rect;
 use crate::input::InputFrame;
+use crate::inventory::Inventory;
 use crate::level::Level;
 use crate::world::StaticWorld;
 
 pub const PLAYER_SIZE: Vec2 = Vec2::new(20.0, 30.0);
+/// Time from a spider bite until the poison kills the player.
+pub const POISON_DURATION: f32 = 1.0;
 
 /// Small gap left after a horizontal push so the player does not stick to walls.
 const CONTACT_EPS: f32 = 0.01;
@@ -70,6 +73,9 @@ pub struct PlayerState {
     pub facing: f32,
     pub coyote: f32,
     pub jump_buffer: f32,
+    pub inventory: Inventory,
+    /// Remaining poison time after a spider bite; zero when healthy.
+    pub poison: f32,
     prev_jump: bool,
 }
 
@@ -84,6 +90,8 @@ impl PlayerState {
             facing: 0.0,
             coyote: 0.0,
             jump_buffer: 0.0,
+            inventory: Inventory::new(),
+            poison: 0.0,
             prev_jump: false,
         }
     }
@@ -115,7 +123,16 @@ impl PlayerState {
         self.facing = 0.0;
         self.coyote = 0.0;
         self.jump_buffer = 0.0;
+        self.poison = 0.0;
         self.prev_jump = false;
+    }
+
+    pub fn is_poisoned(&self) -> bool {
+        self.poison > 0.0
+    }
+
+    pub fn apply_poison(&mut self) {
+        self.poison = POISON_DURATION;
     }
 
     pub fn step(

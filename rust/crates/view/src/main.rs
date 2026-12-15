@@ -623,6 +623,7 @@ fn interactive_input(camera: &Camera, weapon: Weapon) -> InputFrame {
     // touchpad tap, which some drivers do not report as a held left button.
     let shoot = is_mouse_button_down(MouseButton::Left) || is_key_down(KeyCode::E);
     let interact = is_key_pressed(KeyCode::Q) || is_key_pressed(KeyCode::Enter);
+    let steal = is_key_pressed(KeyCode::X);
 
     let (mouse_x, mouse_y) = mouse_position();
     let aim = camera.screen_to_world(vec2(mouse_x, mouse_y));
@@ -633,6 +634,7 @@ fn interactive_input(camera: &Camera, weapon: Weapon) -> InputFrame {
         aim: Some(Point::new(aim.x, aim.y)),
         shoot,
         interact,
+        steal,
         weapon,
     }
 }

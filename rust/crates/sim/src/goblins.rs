@@ -9,6 +9,7 @@ use glam::Vec2;
 use crate::fog::DynamicMemory;
 use crate::geometry::Rect;
 use crate::input::InputFrame;
+use crate::inventory::{Inventory, ItemKind};
 use crate::level::{DialogueLine, Entity, Level};
 use crate::player::PlayerState;
 
@@ -48,6 +49,8 @@ pub struct Goblin {
     pub talk_radius: f32,
     pub has_torch: bool,
     pub dialogue: Vec<DialogueLine>,
+    /// Everything the goblin carries; stealing removes items from here.
+    pub inventory: Inventory,
     /// The player is close enough to start or continue a conversation.
     pub can_talk: bool,
 }
@@ -111,6 +114,16 @@ impl Goblin {
         let dy = player.pos.y - self.pos.y;
         (dx * dx + dy * dy).sqrt() <= self.talk_radius
     }
+
+    /// Take the first item from the goblin's inventory. Stealing the torch
+    /// also removes it from the goblin's hand.
+    pub fn steal_item(&mut self) -> Option<ItemKind> {
+        let item = self.inventory.take_one()?;
+        if item == ItemKind::Torch {
+            self.has_torch = false;
+        }
+        Some(item)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -143,6 +156,10 @@ impl Goblins {
             };
 
             let home = Vec2::new(pos.x, pos.y);
+            let mut inventory = Inventory::new();
+            if *has_torch {
+                inventory.add_one(ItemKind::Torch);
+            }
             goblins.push(Goblin {
                 entity_id: index as u64,
                 pos: home,
@@ -159,6 +176,7 @@ impl Goblins {
                 talk_radius: *talk_radius,
                 has_torch: *has_torch,
                 dialogue: dialogue.clone(),
+                inventory,
                 can_talk: false,
             });
         }
@@ -204,6 +222,21 @@ impl Goblins {
     /// A goblin that can be talked to right now, used for the HUD prompt.
     pub fn talkable(&self) -> Option<&Goblin> {
         self.goblins.iter().find(|goblin| goblin.can_talk)
+    }
+
+    /// Nearest goblin with something to steal within `radius`.
+    pub fn nearest_with_items(&self, origin: Vec2, radius: f32) -> Option<(usize, f32)> {
+        self.goblins
+            .iter()
+            .enumerate()
+            .filter(|(_, goblin)| !goblin.inventory.is_empty())
+            .map(|(index, goblin)| (index, distance(goblin.pos, origin)))
+            .filter(|(_, distance)| *distance <= radius)
+            .min_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+    }
+
+    pub fn steal_from(&mut self, index: usize) -> Option<ItemKind> {
+        self.goblins.get_mut(index)?.steal_item()
     }
 
     pub fn tick(&mut self, dt: f32, input: InputFrame, player: &PlayerState) {

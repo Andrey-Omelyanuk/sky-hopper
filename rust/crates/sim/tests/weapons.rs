@@ -52,6 +52,7 @@ fn fire(weapon: Weapon) -> InputFrame {
         aim: Some(AIM),
         shoot: true,
         interact: false,
+        steal: false,
         weapon,
     }
 }
@@ -63,6 +64,7 @@ fn hold(weapon: Weapon) -> InputFrame {
         aim: Some(AIM),
         shoot: false,
         interact: false,
+        steal: false,
         weapon,
     }
 }
