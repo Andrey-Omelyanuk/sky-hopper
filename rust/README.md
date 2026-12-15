@@ -307,6 +307,7 @@ rust/
     tests/gameplay.rs     — монеты, шипы/респавн, паук, финиш
     tests/weapons.rs      — лазер, блокировка лучом, фаербол, кулдаун
     tests/memory_dynamic.rs — память движущегося паука (last-seen)
+    tests/performance_level.rs — полигон нагрузки level13
   crates/bench/           — sky-bench
     src/main.rs           — метрики и трассы
     src/bin/scaling.rs    — таблица 1k/5k/10k

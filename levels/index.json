@@ -132,6 +132,17 @@
       "subtitle_en": "Dialogue test: a torch-bearing goblin patrols the cave",
       "scene": "res://scenes/level2.tscn",
       "template": "cave"
+    },
+    {
+      "id": "level13",
+      "name": "level13_stress_range",
+      "file": "level13.json",
+      "title": "13  ·  Полигон нагрузки",
+      "title_en": "13  -  Stress Range",
+      "subtitle": "Сотни платформ, монет, шипов, пауков и капель",
+      "subtitle_en": "Hundreds of platforms, coins, spikes, spiders and drips",
+      "scene": "res://scenes/main.tscn",
+      "template": "surface"
     }
   ]
 }
