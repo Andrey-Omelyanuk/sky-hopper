@@ -63,6 +63,7 @@ impl StaticWorld {
                 | Entity::Goal { .. }
                 | Entity::CaveTunnel { .. }
                 | Entity::Drip { .. }
+                | Entity::Goblin { .. }
                 | Entity::KillZone { .. } => {}
             }
         }

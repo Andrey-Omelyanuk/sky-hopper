@@ -148,7 +148,9 @@ async fn run() -> Result<(), String> {
         camera.snap_to(sim_world(sim.player().pos));
         let hud = args.hud.unwrap_or(false);
         let mut screenshot_captions = Captions::new();
-        screenshot_captions.level_hint(level_hint(&manifest, &args.level, &level));
+        if !sim.goblins().is_talking() {
+            screenshot_captions.level_hint(level_hint(&manifest, &args.level, &level));
+        }
         screenshot_captions.update(ticks_done as f32 / DEFAULT_TICK_RATE as f32);
         draw::draw_frame(&level, &sim, &camera, &flags, hud, &mut lighting);
         captions::draw(&screenshot_captions, &camera);
@@ -503,6 +505,9 @@ async fn run() -> Result<(), String> {
         if let Some(sfx) = &mut sfx {
             sfx.update(&sim);
         }
+        if sim.goblins().is_talking() {
+            caption_queue.clear();
+        }
         camera.follow(sim_world(sim.player().pos), frame_dt, 7.0);
 
         let draw_started = Instant::now();
@@ -617,6 +622,7 @@ fn interactive_input(camera: &Camera, weapon: Weapon) -> InputFrame {
     // E mirrors the Godot hint `E/ЛКМ — выстрел` and is friendlier than a
     // touchpad tap, which some drivers do not report as a held left button.
     let shoot = is_mouse_button_down(MouseButton::Left) || is_key_down(KeyCode::E);
+    let interact = is_key_pressed(KeyCode::Q) || is_key_pressed(KeyCode::Enter);
 
     let (mouse_x, mouse_y) = mouse_position();
     let aim = camera.screen_to_world(vec2(mouse_x, mouse_y));
@@ -626,6 +632,7 @@ fn interactive_input(camera: &Camera, weapon: Weapon) -> InputFrame {
         jump,
         aim: Some(Point::new(aim.x, aim.y)),
         shoot,
+        interact,
         weapon,
     }
 }

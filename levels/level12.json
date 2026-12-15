@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "name": "level12_goblin_dialogue",
+  "world": {
+    "bounds": {
+      "min": { "x": -100.0, "y": -200.0 },
+      "max": { "x": 1700.0, "y": 1100.0 }
+    },
+    "kill_plane_y": 1050.0,
+    "gravity": 1500.0
+  },
+  "player_spawn": { "x": 200.0, "y": 800.0 },
+  "entities": [
+    { "kind": "cave_tunnel", "name": "GoblinCave", "pos": { "x": 800.0, "y": 840.0 }, "width": 1600.0, "height": 300.0 },
+    { "kind": "platform", "name": "Floor", "pos": { "x": 800.0, "y": 864.0 }, "size": { "x": 1600.0, "y": 48.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ceiling", "pos": { "x": 800.0, "y": 540.0 }, "size": { "x": 1600.0, "y": 20.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "LedgeLeft", "pos": { "x": 480.0, "y": 700.0 }, "size": { "x": 180.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "LedgeRight", "pos": { "x": 1260.0, "y": 700.0 }, "size": { "x": 180.0, "y": 24.0 }, "casts_shadow": true },
+
+    { "kind": "wall", "name": "LeftWall", "pos": { "x": 0.0, "y": 700.0 }, "size": { "x": 40.0, "y": 400.0 } },
+    { "kind": "wall", "name": "RightWall", "pos": { "x": 1600.0, "y": 700.0 }, "size": { "x": 40.0, "y": 400.0 } },
+
+    { "kind": "drip", "name": "DripNear", "pos": { "x": 370.0, "y": 552.0 }, "fall": 288.0, "period": 2.2, "radius": 260.0 },
+    { "kind": "drip", "name": "DripFar", "pos": { "x": 1320.0, "y": 552.0 }, "fall": 288.0, "period": 3.1, "radius": 220.0 },
+
+    { "kind": "coin", "name": "CoinLeft", "pos": { "x": 480.0, "y": 675.0 } },
+    { "kind": "coin", "name": "CoinRight", "pos": { "x": 1260.0, "y": 675.0 } },
+
+    {
+      "kind": "goblin",
+      "name": "Goblin",
+      "pos": { "x": 900.0, "y": 840.0 },
+      "walk_radius": 220.0,
+      "walk_speed": 48.0,
+      "walk_duration": 2.6,
+      "pause_duration": 2.8,
+      "look_interval": 0.75,
+      "talk_radius": 140.0,
+      "has_torch": true,
+      "dialogue": [
+        { "speaker": "Goblin", "text": "Halt! ...Oh. You are not a spider. What brings you into my cave?" },
+        { "speaker": "Hero", "text": "Just passing through. Nice torch." },
+        { "speaker": "Goblin", "text": "It keeps the dark and the spiders away. Mostly the dark." },
+        { "speaker": "Goblin", "text": "Mind the drops and the ledges. And if you see my cousin, tell him the cheese is mine." },
+        { "speaker": "Hero", "text": "Noted. Which way is the exit?" },
+        { "speaker": "Goblin", "text": "East, past the old ledge. I would walk you there, but someone has to guard this rock." },
+        { "speaker": "Goblin", "text": "So to speak." }
+      ]
+    },
+
+    { "kind": "goal", "name": "Goal", "pos": { "x": 1480.0, "y": 840.0 } }
+  ]
+}

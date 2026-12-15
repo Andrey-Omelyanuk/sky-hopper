@@ -59,6 +59,10 @@ const FIREBALL_LIGHT_RADIUS: f32 = 230.0;
 const FIREBALL_LIGHT_ENERGY: f32 = 1.35;
 const FIREBALL_FLASH_RADIUS: f32 = 320.0;
 const FIREBALL_FLASH_ENERGY: f32 = 2.4;
+/// Warm handheld torch carried by a cave goblin.
+const GOBLIN_TORCH_RADIUS: f32 = 250.0;
+const GOBLIN_TORCH_ENERGY: f32 = 1.15;
+const GOBLIN_TORCH_RGB: Vec3 = Vec3::new(1.0, 0.62, 0.3);
 /// World-space fade-out at the max view distance, so the cone does not end
 /// with a hard circular cut when no wall stops the rays.
 const VISION_FEATHER: f32 = 80.0;
@@ -739,6 +743,21 @@ impl Lighting {
         if dynamic_lights {
             let world = sim.static_world();
             let mut dynamic: Vec<PointLight> = Vec::new();
+            for goblin in sim.goblins().all() {
+                if !goblin.has_torch {
+                    continue;
+                }
+                let flicker = 1.0
+                    + 0.05 * (time * 9.0 + goblin.entity_id as f32).sin()
+                    + 0.025 * (time * 19.0 + goblin.entity_id as f32).sin();
+                dynamic.push(PointLight {
+                    pos: vec2(goblin.pos.x + 16.0 * goblin.facing, goblin.pos.y - 36.0),
+                    radius: GOBLIN_TORCH_RADIUS,
+                    color: GOBLIN_TORCH_RGB,
+                    energy: GOBLIN_TORCH_ENERGY * flicker,
+                    distances: Vec::new(),
+                });
+            }
             for fireball in sim.gameplay().fireballs() {
                 let fade = if fireball.exploded {
                     fireball.explosion_fade()

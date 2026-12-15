@@ -70,6 +70,12 @@ pub struct LevelWorld {
     pub gravity: f32,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct DialogueLine {
+    pub speaker: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Level {
     /// Contract version. Bumped when the schema changes incompatibly.
@@ -229,6 +235,27 @@ pub enum Entity {
         #[serde(default = "default_drip_radius")]
         radius: f32,
     },
+    /// A talkable cave goblin. `pos` is the floor point the goblin stands on.
+    Goblin {
+        name: String,
+        pos: Point,
+        #[serde(default = "default_goblin_walk_radius")]
+        walk_radius: f32,
+        #[serde(default = "default_goblin_walk_speed")]
+        walk_speed: f32,
+        #[serde(default = "default_goblin_walk_duration")]
+        walk_duration: f32,
+        #[serde(default = "default_goblin_pause_duration")]
+        pause_duration: f32,
+        #[serde(default = "default_goblin_look_interval")]
+        look_interval: f32,
+        #[serde(default = "default_goblin_talk_radius")]
+        talk_radius: f32,
+        #[serde(default = "default_true")]
+        has_torch: bool,
+        #[serde(default)]
+        dialogue: Vec<DialogueLine>,
+    },
     Wall {
         name: String,
         pos: Point,
@@ -338,6 +365,7 @@ impl Entity {
             | Entity::Cave { name, .. }
             | Entity::CaveTunnel { name, .. }
             | Entity::Drip { name, .. }
+            | Entity::Goblin { name, .. }
             | Entity::Wall { name, .. }
             | Entity::KillZone { name, .. } => name,
         }
@@ -354,6 +382,7 @@ impl Entity {
             | Entity::Cave { pos, .. }
             | Entity::CaveTunnel { pos, .. }
             | Entity::Drip { pos, .. }
+            | Entity::Goblin { pos, .. }
             | Entity::Wall { pos, .. }
             | Entity::KillZone { pos, .. } => *pos,
         }
@@ -370,6 +399,7 @@ impl Entity {
             Entity::Cave { .. } => "cave",
             Entity::CaveTunnel { .. } => "cave_tunnel",
             Entity::Drip { .. } => "drip",
+            Entity::Goblin { .. } => "goblin",
             Entity::Wall { .. } => "wall",
             Entity::KillZone { .. } => "kill_zone",
         }
@@ -397,6 +427,7 @@ impl Entity {
             | Entity::Cave { pos, .. }
             | Entity::CaveTunnel { pos, .. }
             | Entity::Drip { pos, .. }
+            | Entity::Goblin { pos, .. }
             | Entity::Wall { pos, .. }
             | Entity::KillZone { pos, .. } => *pos = new_pos,
         }
@@ -456,6 +487,10 @@ impl Entity {
             Entity::Drip { fall, .. } => (
                 Point::new(c.x - 4.0, c.y),
                 Point::new(c.x + 4.0, c.y + *fall),
+            ),
+            Entity::Goblin { .. } => (
+                Point::new(c.x - 16.0, c.y - 48.0),
+                Point::new(c.x + 16.0, c.y),
             ),
         })
     }
@@ -542,4 +577,28 @@ fn default_drip_period() -> f32 {
 
 fn default_drip_radius() -> f32 {
     300.0
+}
+
+fn default_goblin_walk_radius() -> f32 {
+    140.0
+}
+
+fn default_goblin_walk_speed() -> f32 {
+    45.0
+}
+
+fn default_goblin_walk_duration() -> f32 {
+    2.4
+}
+
+fn default_goblin_pause_duration() -> f32 {
+    2.4
+}
+
+fn default_goblin_look_interval() -> f32 {
+    0.9
+}
+
+fn default_goblin_talk_radius() -> f32 {
+    120.0
 }

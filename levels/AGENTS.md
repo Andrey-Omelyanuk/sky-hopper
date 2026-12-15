@@ -17,6 +17,8 @@
 - The Rust editor saves into the same file the frozen Godot version can still
   read. Houses, caves, cave tunnels and drip sources are preserved unchanged.
 - `world.bounds` defines the level extent and the Rust camera limits.
+- `goblin` entities carry their own patrol parameters and `dialogue` lines;
+  the simulation owns patrol, looking around and dialogue progression.
 
 ## Verification
 Run from `rust/`:

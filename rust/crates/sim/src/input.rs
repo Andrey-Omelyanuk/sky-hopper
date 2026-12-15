@@ -29,5 +29,7 @@ pub struct InputFrame {
     #[serde(default)]
     pub shoot: bool,
     #[serde(default)]
+    pub interact: bool,
+    #[serde(default)]
     pub weapon: Weapon,
 }

@@ -10,6 +10,7 @@ use glam::Vec2;
 use crate::drips::Drips;
 use crate::fog::{FogMemory, MemoryStats};
 use crate::gameplay::Gameplay;
+use crate::goblins::Goblins;
 use crate::input::InputFrame;
 use crate::level::Level;
 use crate::player::{MovementConfig, PlayerState};
@@ -69,6 +70,9 @@ struct GameplayRes(Gameplay);
 #[derive(Resource)]
 struct DripsRes(Drips);
 
+#[derive(Resource)]
+struct GoblinsRes(Goblins);
+
 #[derive(Resource, Default)]
 struct ScratchRes(Vec<u32>);
 
@@ -116,6 +120,15 @@ fn drips_tick(clock: Res<SimClock>, mut drips: ResMut<DripsRes>) {
     drips.0.tick(clock.dt as f32, clock.tick + 1);
 }
 
+fn goblins_tick(
+    clock: Res<SimClock>,
+    input: Res<InputRes>,
+    player: Res<PlayerRes>,
+    mut goblins: ResMut<GoblinsRes>,
+) {
+    goblins.0.tick(clock.dt as f32, input.0, &player.0);
+}
+
 fn vision_tick(player: Res<PlayerRes>, world: Res<StaticWorldRes>, mut vision: ResMut<VisionRes>) {
     if !player.0.alive {
         vision.0.clear();
@@ -128,12 +141,14 @@ fn fog_tick(
     player: Res<PlayerRes>,
     vision: Res<VisionRes>,
     gameplay: Res<GameplayRes>,
+    goblins: Res<GoblinsRes>,
     mut fog: ResMut<FogRes>,
 ) {
     if !player.0.alive {
         return;
     }
-    let dynamic: Vec<_> = gameplay.0.memory_dynamic().collect();
+    let mut dynamic: Vec<_> = gameplay.0.memory_dynamic().collect();
+    dynamic.extend(goblins.0.memory_dynamic());
     fog.0.update(player.0.pos, &vision.0, &dynamic);
 }
 
@@ -169,6 +184,7 @@ impl Sim {
         world.insert_resource(FogRes(FogMemory::from_level(level)));
         world.insert_resource(GameplayRes(Gameplay::from_level(level)));
         world.insert_resource(DripsRes(Drips::from_level(level)));
+        world.insert_resource(GoblinsRes(Goblins::from_level(level)));
         world.insert_resource(InputRes(InputFrame::default()));
         world.insert_resource(ScratchRes::default());
 
@@ -178,6 +194,7 @@ impl Sim {
                 player_tick,
                 gameplay_tick,
                 drips_tick,
+                goblins_tick,
                 vision_tick,
                 fog_tick,
                 advance_clock,
@@ -257,6 +274,10 @@ impl Sim {
 
     pub fn drips(&self) -> &Drips {
         &self.world.resource::<DripsRes>().0
+    }
+
+    pub fn goblins(&self) -> &Goblins {
+        &self.world.resource::<GoblinsRes>().0
     }
 
     /// Test/debug helper: place the player in a specific spot without a replay.

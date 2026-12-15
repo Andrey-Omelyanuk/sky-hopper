@@ -7,6 +7,7 @@ const RIGHT: InputFrame = InputFrame {
     jump: false,
     aim: None,
     shoot: false,
+    interact: false,
     weapon: Weapon::None,
 };
 

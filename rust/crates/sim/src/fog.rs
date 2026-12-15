@@ -141,6 +141,12 @@ impl MemoryEntry {
                 let bounds = Rect::from_center_size(center, Vec2::splat(28.0));
                 ("spider", center, bounds, vec![center], false, true, false)
             }
+            Entity::Goblin { pos, .. } => {
+                let base = point(*pos);
+                let center = base - Vec2::new(0.0, 23.0);
+                let bounds = Rect::from_center_size(center, Vec2::new(28.0, 46.0));
+                ("goblin", center, bounds, vec![center], false, true, false)
+            }
             Entity::CaveTunnel { .. } | Entity::Drip { .. } | Entity::KillZone { .. } => {
                 return None
             }
@@ -159,7 +165,7 @@ impl MemoryEntry {
             seen: false,
             visible: false,
             last_seen_bounds: None,
-            dynamic: matches!(entity, Entity::Spider { .. }),
+            dynamic: matches!(entity, Entity::Spider { .. } | Entity::Goblin { .. }),
         })
     }
 }

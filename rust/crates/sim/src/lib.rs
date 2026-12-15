@@ -9,6 +9,7 @@ pub mod editor;
 pub mod fog;
 pub mod gameplay;
 pub mod geometry;
+pub mod goblins;
 pub mod input;
 pub mod level;
 pub mod player;
@@ -29,9 +30,11 @@ pub use gameplay::{
 };
 pub use geometry::{ray_rect_t, Rect};
 pub use glam::Vec2;
+pub use goblins::{Goblin, GoblinMode, Goblins};
 pub use input::{InputFrame, Weapon};
 pub use level::{
-    levels_dir, Bounds, Entity, Level, LevelEntry, LevelManifest, LevelWorld, Point, Result,
+    levels_dir, Bounds, DialogueLine, Entity, Level, LevelEntry, LevelManifest, LevelWorld, Point,
+    Result,
 };
 pub use player::{MovementConfig, PlayerState, PLAYER_SIZE};
 pub use replay::{Replay, ReplayCursor, ReplayFrame};

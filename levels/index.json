@@ -121,6 +121,17 @@
       "subtitle_en": "An upper coin route and a spiky lower route",
       "scene": "res://scenes/main.tscn",
       "template": "surface"
+    },
+    {
+      "id": "level12",
+      "name": "level12_goblin_dialogue",
+      "file": "level12.json",
+      "title": "12  ·  Пещера гоблина",
+      "title_en": "12  -  Goblin Cave",
+      "subtitle": "Диалоги, факел и патруль гоблина в пещере",
+      "subtitle_en": "Dialogue test: a torch-bearing goblin patrols the cave",
+      "scene": "res://scenes/level2.tscn",
+      "template": "cave"
     }
   ]
 }

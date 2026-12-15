@@ -51,6 +51,7 @@ fn fire(weapon: Weapon) -> InputFrame {
         jump: false,
         aim: Some(AIM),
         shoot: true,
+        interact: false,
         weapon,
     }
 }
@@ -61,6 +62,7 @@ fn hold(weapon: Weapon) -> InputFrame {
         jump: false,
         aim: Some(AIM),
         shoot: false,
+        interact: false,
         weapon,
     }
 }

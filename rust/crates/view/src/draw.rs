@@ -7,7 +7,7 @@
 
 use macroquad::prelude::*;
 use sky_sim::level::{Entity, LevelEntry};
-use sky_sim::{Level, Sim, SpiderState, FIREBALL_EXPLOSION_RADIUS};
+use sky_sim::{Goblin, Level, Sim, SpiderState, FIREBALL_EXPLOSION_RADIUS};
 
 use crate::camera::Camera;
 use crate::lighting::Lighting;
@@ -30,6 +30,10 @@ const PLAYER_SCARF: Color = Color::new(1.0, 0.459, 0.4, 1.0);
 const PLAYER_SCARF_DARK: Color = Color::new(0.878, 0.353, 0.31, 1.0);
 const SPIDER_BODY: Color = Color::new(0.165, 0.129, 0.18, 1.0);
 const SPIDER_EYE: Color = Color::new(1.0, 0.365, 0.451, 1.0);
+const GOBLIN_SKIN: Color = Color::new(0.42, 0.67, 0.32, 1.0);
+const GOBLIN_SKIN_DARK: Color = Color::new(0.26, 0.44, 0.21, 1.0);
+const GOBLIN_LEATHER: Color = Color::new(0.36, 0.24, 0.14, 1.0);
+const GOBLIN_EYE: Color = Color::new(1.0, 0.84, 0.32, 1.0);
 
 /// Visibility halo radius from `Vision.get_self_radius()`: 520 * 0.06.
 const SELF_RADIUS: f32 = 31.2;
@@ -128,6 +132,7 @@ pub fn draw_frame(
     if hud {
         draw_hud(sim, camera, flags);
     }
+    draw_goblin_dialogue(sim, camera);
 
     if !sim.player().alive {
         draw_rectangle(
@@ -791,9 +796,10 @@ fn draw_world_static(level: &Level, camera: &Camera) {
                 *wall_thickness,
                 *entrance_height,
             ),
-            // Coins, spiders and drips are dynamic, drawn from simulation state.
+            // Coins, spiders, goblins and drips are dynamic, drawn from simulation state.
             Entity::Coin { .. }
             | Entity::Spider { .. }
+            | Entity::Goblin { .. }
             | Entity::CaveTunnel { .. }
             | Entity::Drip { .. }
             | Entity::KillZone { .. } => {}
@@ -841,6 +847,19 @@ pub fn draw_editor_world(level: &Level, camera: &Camera) {
                 );
                 draw_circle_world(camera, source, 3.0, Color::new(0.55, 0.8, 1.0, 0.9));
             }
+            Entity::Goblin { pos, has_torch, .. } => {
+                let base = vec2(pos.x, pos.y);
+                draw_circle_world(camera, base + vec2(0.0, -22.0), 13.0, GOBLIN_SKIN);
+                draw_circle_world(camera, base + vec2(0.0, -40.0), 9.0, GOBLIN_SKIN);
+                if *has_torch {
+                    draw_circle_world(
+                        camera,
+                        base + vec2(16.0, -34.0),
+                        7.0,
+                        Color::new(1.0, 0.62, 0.24, 1.0),
+                    );
+                }
+            }
             _ => {}
         }
     }
@@ -883,6 +902,99 @@ fn draw_gameplay(sim: &Sim, camera: &Camera) {
             continue;
         }
         draw_spider(camera, spider);
+    }
+
+    for goblin in sim.goblins().all() {
+        draw_goblin(camera, goblin, time);
+    }
+}
+
+fn draw_goblin(camera: &Camera, goblin: &Goblin, time: f32) {
+    let base = vec2(goblin.pos.x, goblin.pos.y);
+    let flip = if goblin.facing >= 0.0 { 1.0 } else { -1.0 };
+
+    let shadow = camera.world_to_screen(base + vec2(0.0, 1.0));
+    draw_ellipse(
+        shadow.x,
+        shadow.y,
+        18.0 * camera.zoom,
+        5.0 * camera.zoom,
+        0.0,
+        Color::new(0.0, 0.0, 0.02, 0.22),
+    );
+
+    fill_local(camera, base, -9.0, -16.0, -2.0, 0.0, GOBLIN_SKIN_DARK);
+    fill_local(camera, base, 2.0, -16.0, 9.0, 0.0, GOBLIN_SKIN_DARK);
+    fill_local(camera, base, -12.0, -36.0, 12.0, -14.0, GOBLIN_SKIN);
+    fill_local(camera, base, -7.0, -31.0, 7.0, -21.0, GOBLIN_SKIN_DARK);
+    fill_local(camera, base, -12.0, -22.0, 12.0, -18.0, GOBLIN_LEATHER);
+
+    let hand = base + vec2(14.0 * flip, -26.0);
+    line_world(
+        camera,
+        base + vec2(6.0 * flip, -33.0),
+        hand,
+        4.0,
+        GOBLIN_SKIN_DARK,
+    );
+
+    fill_poly_local(
+        camera,
+        base,
+        &[(-9.0, -48.0), (-24.0, -54.0), (-10.0, -40.0)],
+        GOBLIN_SKIN_DARK,
+    );
+    fill_poly_local(
+        camera,
+        base,
+        &[(9.0, -48.0), (24.0, -54.0), (10.0, -40.0)],
+        GOBLIN_SKIN_DARK,
+    );
+    draw_circle_world(camera, base + vec2(0.0, -44.0), 11.0, GOBLIN_SKIN);
+    draw_circle_world(camera, base + vec2(3.0 * flip, -46.0), 2.6, GOBLIN_EYE);
+    draw_circle_world(camera, base + vec2(8.0 * flip, -46.0), 2.6, GOBLIN_EYE);
+
+    if goblin.has_torch {
+        let torch = hand + vec2(2.0 * flip, -10.0);
+        line_world(
+            camera,
+            hand,
+            torch,
+            3.0,
+            Color::new(0.361, 0.239, 0.145, 1.0),
+        );
+        let screen = camera.world_to_screen(torch);
+        for i in 0..5 {
+            let t = i as f32 / 4.0;
+            draw_circle(
+                screen.x,
+                screen.y,
+                (26.0 - 4.0 * t) * camera.zoom,
+                Color::new(1.0, 0.55, 0.18, 0.035),
+            );
+        }
+        let flicker = (time * 11.0 + goblin.entity_id as f32).sin() * 2.0;
+        fill_poly_world(
+            camera,
+            &[
+                torch + vec2(-6.0, 2.0),
+                torch + vec2(-2.0, -8.0 - flicker),
+                torch + vec2(0.0, -17.0 - flicker),
+                torch + vec2(2.0, -8.0 - flicker),
+                torch + vec2(6.0, 2.0),
+                torch + vec2(0.0, -1.0),
+            ],
+            Color::new(1.0, 0.58, 0.22, 1.0),
+        );
+        fill_poly_world(
+            camera,
+            &[
+                torch + vec2(-3.0, 1.0),
+                torch + vec2(0.0, -10.0 - flicker),
+                torch + vec2(3.0, 1.0),
+            ],
+            Color::new(1.0, 0.933, 0.6, 1.0),
+        );
     }
 }
 
@@ -1773,6 +1885,7 @@ fn memory_color(kind: &str) -> Color {
         "spike" => Color::new(1.0, 0.365, 0.451, 0.22),
         "goal" => Color::new(0.859, 0.914, 0.961, 0.22),
         "spider" => Color::new(0.8, 0.45, 0.55, 0.22),
+        "goblin" => Color::new(0.55, 0.85, 0.45, 0.24),
         _ => Color::new(0.7, 0.75, 0.85, 0.18),
     }
 }
@@ -2011,6 +2124,132 @@ fn draw_weapons(sim: &Sim, camera: &Camera) {
     }
 }
 
+fn draw_goblin_dialogue(sim: &Sim, camera: &Camera) {
+    let goblins = sim.goblins();
+    if let Some(line) = goblins.active_line() {
+        let ui = camera.ui_scale();
+        let text_size = (19.0 * ui).max(10.0);
+        let speaker_size = (15.0 * ui).max(9.0);
+        let panel_width = 960.0 * ui;
+        let padding = 14.0 * ui;
+        let wrapped = wrap_dialogue_text(
+            &line.text,
+            text_size.round() as u16,
+            panel_width - padding * 2.0,
+        );
+        let line_height = text_size * 1.35;
+        let speaker_height = speaker_size * 1.55;
+        let hint_height = 16.0 * ui;
+        let panel_height = padding * 2.0
+            + speaker_height
+            + wrapped.len() as f32 * line_height
+            + hint_height
+            + 6.0 * ui;
+        let x = (screen_width() - panel_width) * 0.5;
+        let y = (screen_height() - panel_height - 46.0 * ui).max(0.0);
+
+        draw_rectangle(
+            x,
+            y,
+            panel_width,
+            panel_height,
+            Color::new(0.02, 0.031, 0.059, 0.88),
+        );
+        draw_rectangle_lines(
+            x,
+            y,
+            panel_width,
+            panel_height,
+            1.0 * ui,
+            Color::new(0.741, 0.851, 0.949, 0.28),
+        );
+
+        let mut text_y = y + padding + speaker_size;
+        draw_centered(
+            &format!("{}:", line.speaker.to_uppercase()),
+            text_y,
+            speaker_size,
+            Color::new(1.0, 0.459, 0.4, 1.0),
+        );
+        text_y += speaker_height - speaker_size * 0.2;
+        for row in &wrapped {
+            draw_centered(
+                row,
+                text_y + text_size,
+                text_size,
+                Color::new(0.85, 0.92, 1.0, 0.96),
+            );
+            text_y += line_height;
+        }
+        let total = goblins
+            .active_goblin()
+            .map(|goblin| goblin.dialogue.len())
+            .unwrap_or(1);
+        let hint = if goblins.active_line_index() + 1 >= total {
+            "Q: close"
+        } else {
+            "Q: next"
+        };
+        draw_centered(hint, text_y + hint_height * 0.75, 14.0 * ui, UI_DIM);
+        return;
+    }
+
+    if let Some(goblin) = goblins.talkable() {
+        let ui = camera.ui_scale();
+        let label = "Q: Talk to goblin";
+        let size = (18.0 * ui).max(10.0);
+        let width = measure_text(label, None, size.round() as u16, 1.0).width + 28.0 * ui;
+        let height = 32.0 * ui;
+        let anchor = camera.world_to_screen(vec2(goblin.pos.x, goblin.pos.y - 72.0));
+        let x = (anchor.x - width * 0.5).clamp(8.0, (screen_width() - width - 8.0).max(8.0));
+        let y = (anchor.y - height * 0.5).clamp(8.0, (screen_height() - height - 8.0).max(8.0));
+        draw_rectangle(x, y, width, height, Color::new(0.02, 0.031, 0.059, 0.8));
+        draw_rectangle_lines(
+            x,
+            y,
+            width,
+            height,
+            1.0 * ui,
+            Color::new(1.0, 0.792, 0.6, 0.45),
+        );
+        draw_text(
+            label,
+            x + 14.0 * ui,
+            y + 22.0 * ui,
+            size,
+            Color::new(1.0, 0.86, 0.65, 0.95),
+        );
+    }
+}
+
+fn wrap_dialogue_text(text: &str, font_size: u16, max_width: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in text.lines() {
+        let mut current = String::new();
+        for word in paragraph.split_whitespace() {
+            let candidate = if current.is_empty() {
+                word.to_string()
+            } else {
+                format!("{current} {word}")
+            };
+            let width = measure_text(&candidate, None, font_size, 1.0).width;
+            if current.is_empty() || width <= max_width {
+                current = candidate;
+            } else {
+                lines.push(current);
+                current = word.to_string();
+            }
+        }
+        if !current.is_empty() {
+            lines.push(current);
+        }
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
 fn draw_hud(sim: &Sim, camera: &Camera, flags: &SceneFlags) {
     let player = sim.player();
     let stats = sim.memory_stats();
@@ -2092,7 +2331,7 @@ fn draw_hud(sim: &Sim, camera: &Camera, flags: &SceneFlags) {
         UI_DIM,
     );
 
-    let help = "A/D move · Space jump · mouse aim · E/LMB shoot · 1/2 weapon · T torch · R restart · Esc menu";
+    let help = "A/D move · Space jump · E/LMB shoot · Q talk · 1/2 weapon · T torch · R restart · Esc menu";
     draw_text(help, x, screen_height() - 16.0 * ui, 18.0 * ui, UI_DIM);
 }
 
