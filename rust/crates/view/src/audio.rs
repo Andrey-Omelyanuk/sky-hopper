@@ -416,4 +416,32 @@ mod tests {
         assert!((samples.len() as i32 - expected as i32).abs() <= 2);
         assert!(samples.iter().all(|sample| sample.abs() <= 1.0));
     }
+
+    #[test]
+    fn echo_cave_drips_are_audible_only_within_their_radius() {
+        let level = sky_sim::Level::from_path(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../levels/level7.json"
+        ))
+        .expect("level7.json should load");
+        let drips = sky_sim::Drips::from_level(&level);
+        assert_eq!(drips.all().len(), 3);
+
+        let listener = sky_sim::Vec2::new(180.0, 825.0);
+        let near = drips
+            .all()
+            .iter()
+            .find(|drip| drip.pos.x == 320.0)
+            .expect("near drip");
+        let far = drips
+            .all()
+            .iter()
+            .find(|drip| drip.pos.x == 1250.0)
+            .expect("far drip");
+
+        let near_gain = drip_gain(listener.distance(near.landing_pos()), near.radius);
+        let far_gain = drip_gain(listener.distance(far.landing_pos()), far.radius);
+        assert!(near_gain > 0.0, "near drip should be audible");
+        assert_eq!(far_gain, 0.0, "far drip should be silent");
+    }
 }

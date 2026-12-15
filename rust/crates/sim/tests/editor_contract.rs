@@ -11,7 +11,13 @@ fn all_versions_show_the_same_level_list() {
         .iter()
         .map(|entry| entry.id.as_str())
         .collect();
-    assert_eq!(ids, ["level1", "level2"]);
+    assert_eq!(
+        ids,
+        [
+            "level1", "level2", "level3", "level4", "level5", "level6", "level7", "level8",
+            "level9", "level10", "level11",
+        ]
+    );
 
     let root = levels_dir();
     for entry in &manifest.levels {

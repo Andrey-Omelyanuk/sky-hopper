@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "name": "level10_weapon_range",
+  "world": {
+    "bounds": {
+      "min": { "x": -100.0, "y": -500.0 },
+      "max": { "x": 2300.0, "y": 1000.0 }
+    },
+    "kill_plane_y": 950.0,
+    "gravity": 1500.0
+  },
+  "player_spawn": { "x": 200.0, "y": 600.0 },
+  "entities": [
+    { "kind": "cave_tunnel", "name": "RangeCave", "pos": { "x": 1100.0, "y": 640.0 }, "width": 2200.0, "height": 1500.0 },
+    { "kind": "platform", "name": "Ground", "pos": { "x": 1100.0, "y": 664.0 }, "size": { "x": 2200.0, "y": 48.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "BlastWall", "pos": { "x": 950.0, "y": 460.0 }, "size": { "x": 40.0, "y": 200.0 }, "casts_shadow": true },
+
+    { "kind": "wall", "name": "LeftWall", "pos": { "x": 0.0, "y": 300.0 }, "size": { "x": 60.0, "y": 1600.0 } },
+    { "kind": "wall", "name": "RightWall", "pos": { "x": 2200.0, "y": 300.0 }, "size": { "x": 60.0, "y": 1600.0 } },
+
+    { "kind": "spider", "name": "SpiderNear", "pos": { "x": 500.0, "y": 480.0 }, "trigger_radius": 60.0, "drop_delay": 0.06, "fall_gravity": 4200.0, "max_fall_speed": 1600.0, "recover_delay": 1.4, "climb_speed": 160.0 },
+    { "kind": "spider", "name": "SpiderMid", "pos": { "x": 800.0, "y": 480.0 }, "trigger_radius": 60.0, "drop_delay": 0.06, "fall_gravity": 4200.0, "max_fall_speed": 1600.0, "recover_delay": 1.4, "climb_speed": 160.0 },
+    { "kind": "spider", "name": "SpiderFar", "pos": { "x": 1180.0, "y": 480.0 }, "trigger_radius": 60.0, "drop_delay": 0.06, "fall_gravity": 4200.0, "max_fall_speed": 1600.0, "recover_delay": 1.4, "climb_speed": 160.0 },
+    { "kind": "spider", "name": "SpiderBehindWall", "pos": { "x": 1150.0, "y": 500.0 }, "trigger_radius": 60.0, "drop_delay": 0.06, "fall_gravity": 4200.0, "max_fall_speed": 1600.0, "recover_delay": 1.4, "climb_speed": 160.0 },
+
+    { "kind": "coin", "name": "Coin1", "pos": { "x": 480.0, "y": 605.0 } },
+    { "kind": "coin", "name": "Coin2", "pos": { "x": 780.0, "y": 605.0 } },
+    { "kind": "coin", "name": "Coin3", "pos": { "x": 1200.0, "y": 605.0 } },
+    { "kind": "coin", "name": "Coin4", "pos": { "x": 1600.0, "y": 605.0 } },
+
+    { "kind": "goal", "name": "Goal", "pos": { "x": 2080.0, "y": 640.0 } }
+  ]
+}

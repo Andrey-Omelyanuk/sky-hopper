@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "name": "level11_two_routes",
+  "world": {
+    "bounds": {
+      "min": { "x": -100.0, "y": -500.0 },
+      "max": { "x": 2100.0, "y": 1050.0 }
+    },
+    "kill_plane_y": 1000.0,
+    "gravity": 1500.0
+  },
+  "player_spawn": { "x": 120.0, "y": 600.0 },
+  "entities": [
+    { "kind": "platform", "name": "GroundStart", "pos": { "x": 180.0, "y": 664.0 }, "size": { "x": 300.0, "y": 48.0 }, "casts_shadow": true },
+
+    { "kind": "platform", "name": "Low1", "pos": { "x": 600.0, "y": 664.0 }, "size": { "x": 360.0, "y": 48.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Low2", "pos": { "x": 1000.0, "y": 664.0 }, "size": { "x": 340.0, "y": 48.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "FinishGround", "pos": { "x": 1560.0, "y": 664.0 }, "size": { "x": 800.0, "y": 48.0 }, "casts_shadow": true },
+
+    { "kind": "platform", "name": "Up1", "pos": { "x": 500.0, "y": 540.0 }, "size": { "x": 160.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Up2", "pos": { "x": 760.0, "y": 450.0 }, "size": { "x": 160.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Up3", "pos": { "x": 1030.0, "y": 520.0 }, "size": { "x": 160.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Up4", "pos": { "x": 1300.0, "y": 430.0 }, "size": { "x": 160.0, "y": 24.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Up5", "pos": { "x": 1570.0, "y": 540.0 }, "size": { "x": 180.0, "y": 24.0 }, "casts_shadow": true },
+
+    { "kind": "wall", "name": "LeftWall", "pos": { "x": 0.0, "y": 300.0 }, "size": { "x": 60.0, "y": 1600.0 } },
+    { "kind": "wall", "name": "RightWall", "pos": { "x": 1960.0, "y": 300.0 }, "size": { "x": 60.0, "y": 1600.0 } },
+
+    { "kind": "spike", "name": "Spike1", "pos": { "x": 520.0, "y": 632.0 } },
+    { "kind": "spike", "name": "Spike2", "pos": { "x": 700.0, "y": 632.0 } },
+    { "kind": "spike", "name": "Spike3", "pos": { "x": 1000.0, "y": 632.0 } },
+
+    { "kind": "coin", "name": "Coin1", "pos": { "x": 500.0, "y": 475.0 } },
+    { "kind": "coin", "name": "Coin2", "pos": { "x": 760.0, "y": 385.0 } },
+    { "kind": "coin", "name": "Coin3", "pos": { "x": 1030.0, "y": 455.0 } },
+    { "kind": "coin", "name": "Coin4", "pos": { "x": 1300.0, "y": 365.0 } },
+    { "kind": "coin", "name": "Coin5", "pos": { "x": 1570.0, "y": 475.0 } },
+    { "kind": "coin", "name": "Coin6", "pos": { "x": 1450.0, "y": 605.0 } },
+    { "kind": "coin", "name": "Coin7", "pos": { "x": 1750.0, "y": 605.0 } },
+
+    { "kind": "goal", "name": "Goal", "pos": { "x": 1860.0, "y": 640.0 } }
+  ]
+}

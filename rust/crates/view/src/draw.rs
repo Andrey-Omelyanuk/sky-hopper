@@ -7,7 +7,6 @@
 
 use macroquad::prelude::*;
 use sky_sim::level::{Entity, LevelEntry};
-use sky_sim::vision::HALF_ANGLE;
 use sky_sim::{Level, Sim, SpiderState, FIREBALL_EXPLOSION_RADIUS};
 
 use crate::camera::Camera;
@@ -38,10 +37,11 @@ const TORCH_COLOR: Color = Color::new(1.0, 0.78, 0.52, 1.0);
 const MOON_RADIUS: f32 = 36.0;
 /// Clouds cross the sky in design pixels per second.
 const CLOUD_DRIFT: f32 = 26.0;
-/// Angular softness shared with the FOV overlay, so clouds fade at the cone edge.
-const CONE_EDGE_SOFTNESS: f32 = 0.45;
 /// How much a fully cloud-covered moon dims the ambient scene.
 const MOON_COVER_DARKNESS: f32 = 0.95;
+/// Number of level rows that fit in the menu without overflowing 720px.
+const MENU_MAX_VISIBLE_ROWS: usize = 6;
+const MENU_ROW_HEIGHT: f32 = 76.0;
 
 pub struct SceneFlags {
     pub torch: bool,
@@ -83,6 +83,12 @@ pub fn draw_frame(
     let occlusion = moon_occlusion(camera, &puffs);
     let moon_light = moon_light_factor(occlusion);
     draw_sky(camera, moon_light);
+    draw_moon(level, camera, sim, moon_light);
+    let player = sim.player();
+    let player_pos = vec2(player.pos.x, player.pos.y);
+    if player.alive && !in_cave(level, player_pos) {
+        draw_clouds(&puffs);
+    }
 
     lighting.begin_world(sim, camera, flags.dynamic_lights, flags.torch, moon_light);
     draw_world(level, sim, camera);
@@ -100,32 +106,19 @@ pub fn draw_frame(
         lighting.draw_glows(camera);
     }
 
+    // Everything that belongs to the world—including the player, weapons and
+    // their projectiles—is drawn before the screen-space FOV mask, so nothing
+    // remains visible outside the vision cone. Memory is the only layer above
+    // it by design (remembered silhouettes stay visible in the dark).
+    draw_player(sim, camera, flags.torch);
+    draw_weapons(sim, camera);
     if flags.vision {
         lighting.draw_fog(sim, camera);
         draw_self_halo(sim, camera, lighting);
     }
-    // The moon is a sky object: draw it after the screen-space FOV mask so a
-    // low platform's 2D ray shadow does not hide it. The cone check inside
-    // `draw_moon` still keeps it hidden outside the vision cone.
-    draw_moon(level, camera, sim, moon_light);
-    let player = sim.player();
-    let player_pos = vec2(player.pos.x, player.pos.y);
-    if player.alive && !in_cave(level, player_pos) {
-        // Clouds are sky objects too: draw them after the mask so the finite
-        // view range does not hide the moon behind them. The cone check keeps
-        // them out of the dark area when the FOV overlay is on.
-        let cone = if flags.vision {
-            Some((camera.world_to_screen(player_pos), player.facing))
-        } else {
-            None
-        };
-        draw_clouds(&puffs, cone);
-    }
     if flags.memory {
         draw_memory(sim, camera);
     }
-    draw_player(sim, camera, flags.torch);
-    draw_weapons(sim, camera);
     if flags.vignette {
         lighting.draw_vignette();
     }
@@ -157,7 +150,8 @@ pub fn draw_overlay(kind: OverlayKind, sim: &Sim, camera: &Camera) {
 }
 
 /// Shared level list: every level gets a Play row and a visible
-/// "Редактировать" badge next to it.
+/// "Редактировать" badge next to it. Lists longer than the panel scroll so the
+/// selected entry always stays visible.
 pub fn draw_level_menu(entries: &[LevelEntry], selected: usize, camera: &Camera) {
     let ui = camera.ui_scale();
     draw_rectangle(
@@ -168,15 +162,35 @@ pub fn draw_level_menu(entries: &[LevelEntry], selected: usize, camera: &Camera)
         Color::new(0.02, 0.031, 0.059, 0.62),
     );
 
-    let rows = entries.len().max(1) as f32;
-    let py = draw_panel(ui, 720.0, 250.0 + rows * 76.0);
+    let selected = if entries.is_empty() {
+        0
+    } else {
+        selected.min(entries.len() - 1)
+    };
+    let (start, end) = menu_window(selected, entries.len(), MENU_MAX_VISIBLE_ROWS);
+    let visible_rows = (end - start).max(1) as f32;
+    let panel_width = 720.0;
+    let panel_height = 250.0 + visible_rows * MENU_ROW_HEIGHT;
+    let py = draw_panel(ui, panel_width, panel_height);
     let mut y = py + 54.0 * ui;
     draw_centered("SKY HOPPER", y, 52.0 * ui, Color::new(1.0, 0.459, 0.4, 1.0));
     y += 38.0 * ui;
-    draw_centered("Choose a level", y, 20.0 * ui, UI_TEXT);
+    let counter = if entries.is_empty() {
+        "0 / 0".to_string()
+    } else {
+        format!("{} / {}", selected + 1, entries.len())
+    };
+    draw_centered(
+        &format!("Choose a level   {counter}"),
+        y,
+        20.0 * ui,
+        UI_TEXT,
+    );
     y += 42.0 * ui;
+    let rows_top = y;
 
-    for (index, entry) in entries.iter().enumerate() {
+    for (index, entry) in entries[start..end].iter().enumerate() {
+        let index = start + index;
         let is_selected = index == selected;
         let prefix = if is_selected { "> " } else { "  " };
         let color = if is_selected {
@@ -197,13 +211,69 @@ pub fn draw_level_menu(entries: &[LevelEntry], selected: usize, camera: &Camera)
         y += 25.0 * ui;
     }
 
+    if entries.len() > MENU_MAX_VISIBLE_ROWS {
+        let track_x = (screen_width() - panel_width * ui) * 0.5 + (panel_width - 18.0) * ui;
+        let track_y = rows_top;
+        let track_height = visible_rows * MENU_ROW_HEIGHT * ui - 12.0 * ui;
+        draw_rectangle(
+            track_x,
+            track_y,
+            4.0 * ui,
+            track_height,
+            Color::new(0.65, 0.75, 0.9, 0.16),
+        );
+        let (thumb_y, thumb_height) =
+            menu_scroll_thumb(start, end - start, entries.len(), track_y, track_height);
+        draw_rectangle(
+            track_x - ui,
+            thumb_y,
+            6.0 * ui,
+            thumb_height,
+            Color::new(1.0, 0.792, 0.6, 0.85),
+        );
+    }
+
     y += 8.0 * ui;
     draw_centered(
-        "Up/Down select   Enter/Space play   E edit   S settings   Esc quit",
+        "Up/Down select   PgUp/PgDn fast   Enter play   E edit   S settings   Esc quit",
         y,
         16.0 * ui,
         Color::new(0.741, 0.851, 0.949, 0.8),
     );
+}
+
+/// Visible slice `(start, end)` of the level list for the current selection.
+fn menu_window(selected: usize, total: usize, max_visible: usize) -> (usize, usize) {
+    if total == 0 || max_visible == 0 {
+        return (0, 0);
+    }
+    let visible = total.min(max_visible);
+    let selected = selected.min(total - 1);
+    if total <= visible {
+        return (0, total);
+    }
+    let start = selected.saturating_sub(visible / 2).min(total - visible);
+    (start, start + visible)
+}
+
+/// Scrollbar thumb position and length for a windowed list.
+fn menu_scroll_thumb(
+    start: usize,
+    visible: usize,
+    total: usize,
+    track_y: f32,
+    track_height: f32,
+) -> (f32, f32) {
+    if total <= visible || visible == 0 || total == 0 {
+        return (track_y, track_height);
+    }
+    let thumb_height = (track_height * visible as f32 / total as f32).max(16.0);
+    let max_start = (total - visible) as f32;
+    let progress = (start as f32 / max_start).clamp(0.0, 1.0);
+    (
+        track_y + (track_height - thumb_height) * progress,
+        thumb_height,
+    )
 }
 
 pub fn draw_settings(settings: &Settings, selected: usize, camera: &Camera) {
@@ -401,28 +471,6 @@ fn moon_core_color() -> Color {
     Color::new(0.93, 0.97, 1.0, 1.0)
 }
 
-/// Whether a screen-space target (the moon) falls inside the player's vision
-/// cone. The FOV overlay uses the same screen-space geometry, so the moon is
-/// hidden outside the cone along with the rest of the sky.
-fn point_in_cone(player_screen: Vec2, target_screen: Vec2, facing: f32, half_angle: f32) -> bool {
-    let delta = target_screen - player_screen;
-    if delta.length_squared() < 1e-6 {
-        return true;
-    }
-    let angle = delta.y.atan2(delta.x);
-    wrap_angle(angle - facing).abs() <= half_angle
-}
-
-fn wrap_angle(mut angle: f32) -> f32 {
-    while angle > std::f32::consts::PI {
-        angle -= std::f32::consts::TAU;
-    }
-    while angle < -std::f32::consts::PI {
-        angle += std::f32::consts::TAU;
-    }
-    angle
-}
-
 fn in_cave(level: &Level, pos: Vec2) -> bool {
     for entity in &level.entities {
         let Entity::CaveTunnel {
@@ -454,11 +502,6 @@ fn draw_moon(level: &Level, camera: &Camera, sim: &Sim, moon_light: f32) {
     }
 
     let center = moon_center(camera);
-    let player_screen = camera.world_to_screen(vec2(player.pos.x, player.pos.y));
-    if !point_in_cone(player_screen, center, player.facing, HALF_ANGLE) {
-        return;
-    }
-
     let ui = camera.ui_scale();
     let halo_alpha = 0.015 * moon_light;
     for i in 0..24 {
@@ -555,16 +598,12 @@ fn cloud_puffs(camera: &Camera, width: f32, time: f32) -> Vec<CloudPuff> {
     puffs
 }
 
-fn draw_clouds(puffs: &[CloudPuff], cone: Option<(Vec2, f32)>) {
+fn draw_clouds(puffs: &[CloudPuff]) {
     let fade_top = screen_height() * 0.42;
     let fade_bottom = screen_height() * 0.60;
     for puff in puffs {
-        let angle_fade = match cone {
-            Some((origin, facing)) => cone_edge_fade(origin, puff.center, facing),
-            None => 1.0,
-        };
         let vertical_fade = 1.0 - smoothstep(fade_top, fade_bottom, puff.center.y);
-        let fade = angle_fade * vertical_fade;
+        let fade = vertical_fade;
         if fade <= 0.01 {
             continue;
         }
@@ -638,19 +677,6 @@ fn puff_coverage(puff: CloudPuff, point: Vec2) -> f32 {
     let distance = (point - puff.center).length();
     let feather = puff.radius * 0.4;
     1.0 - smoothstep(puff.radius - feather, puff.radius, distance)
-}
-
-fn cone_edge_fade(origin: Vec2, target: Vec2, facing: f32) -> f32 {
-    let delta = target - origin;
-    if delta.length_squared() < 1e-6 {
-        return 1.0;
-    }
-    let relative = wrap_angle(delta.y.atan2(delta.x) - facing).abs();
-    if relative >= HALF_ANGLE {
-        return 0.0;
-    }
-    let soft_start = HALF_ANGLE * (1.0 - CONE_EDGE_SOFTNESS);
-    1.0 - smoothstep(soft_start, HALF_ANGLE, relative)
 }
 
 fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
@@ -782,7 +808,7 @@ fn draw_world_static(level: &Level, camera: &Camera) {
 pub fn draw_editor_world(level: &Level, camera: &Camera) {
     let puffs = cloud_puffs(camera, screen_width(), 0.0);
     draw_sky(camera, 1.0);
-    draw_clouds(&puffs, None);
+    draw_clouds(&puffs);
     draw_world_static(level, camera);
 
     for entity in &level.entities {
@@ -2321,10 +2347,14 @@ mod tests {
 
     #[test]
     fn clouds_drift_with_time() {
+        let bounds = sky_sim::Bounds {
+            min: sky_sim::Point::new(0.0, -300.0),
+            max: sky_sim::Point::new(3800.0, 1000.0),
+        };
         let camera = Camera::new(
             1.1,
             vec2(1280.0, 720.0),
-            crate::camera::Limits::GODOT_LEVEL1,
+            crate::camera::Limits::from_bounds(bounds),
         );
         let start = cloud_puffs(&camera, 1280.0, 0.0);
         let later = cloud_puffs(&camera, 1280.0, 4.0);
@@ -2356,14 +2386,60 @@ mod tests {
     }
 
     #[test]
-    fn the_moon_is_visible_only_inside_the_vision_cone() {
-        let player = vec2(100.0, 100.0);
-        let front = player + vec2(200.0, 0.0);
-        let back = player + vec2(-200.0, 0.0);
-        let above = player + vec2(0.0, -200.0);
+    fn echo_cave_hides_the_moon_everywhere() {
+        let level = Level::from_path(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../levels/level7.json"
+        ))
+        .expect("level7.json should load");
 
-        assert!(point_in_cone(player, front, 0.0, HALF_ANGLE));
-        assert!(!point_in_cone(player, back, 0.0, HALF_ANGLE));
-        assert!(!point_in_cone(player, above, 0.0, HALF_ANGLE));
+        assert!(in_cave(&level, vec2(180.0, 825.0)));
+        assert!(in_cave(&level, vec2(800.0, 825.0)));
+        assert!(in_cave(&level, vec2(1500.0, 825.0)));
+        assert!(!in_cave(&level, vec2(800.0, 100.0)));
+    }
+
+    #[test]
+    fn weapon_range_is_a_cave_without_the_moon() {
+        let level = Level::from_path(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../levels/level10.json"
+        ))
+        .expect("level10.json should load");
+
+        assert!(in_cave(&level, vec2(200.0, 625.0)));
+        assert!(in_cave(&level, vec2(1900.0, 625.0)));
+        assert!(!in_cave(&level, vec2(1100.0, -900.0)));
+    }
+
+    #[test]
+    fn menu_window_keeps_a_long_level_list_scrollable() {
+        assert_eq!(menu_window(0, 11, 6), (0, 6));
+        assert_eq!(menu_window(3, 11, 6), (0, 6));
+        assert_eq!(menu_window(5, 11, 6), (2, 8));
+        assert_eq!(menu_window(7, 11, 6), (4, 10));
+        assert_eq!(menu_window(10, 11, 6), (5, 11));
+        assert_eq!(menu_window(1, 2, 6), (0, 2));
+        assert_eq!(menu_window(0, 0, 6), (0, 0));
+
+        for selected in 0..11 {
+            let (start, end) = menu_window(selected, 11, 6);
+            assert!(
+                start <= selected && selected < end,
+                "{selected} not in {start}..{end}"
+            );
+            assert!(end - start <= 6);
+        }
+    }
+
+    #[test]
+    fn menu_scrollbar_tracks_the_visible_window() {
+        let (top_y, top_h) = menu_scroll_thumb(0, 6, 11, 100.0, 200.0);
+        let (middle_y, middle_h) = menu_scroll_thumb(2, 6, 11, 100.0, 200.0);
+        let (bottom_y, bottom_h) = menu_scroll_thumb(5, 6, 11, 100.0, 200.0);
+        assert!(top_y <= middle_y && middle_y <= bottom_y);
+        assert!(bottom_y + bottom_h <= 300.01);
+        assert!((top_h - middle_h).abs() < 0.01 && (middle_h - bottom_h).abs() < 0.01);
+        assert_eq!(menu_scroll_thumb(0, 2, 2, 100.0, 200.0), (100.0, 200.0));
     }
 }

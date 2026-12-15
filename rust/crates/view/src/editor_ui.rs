@@ -266,3 +266,122 @@ pub fn draw(ui: &EditorUi, camera: &Camera) {
         Color::new(0.85, 0.92, 1.0, 0.9),
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sky_sim::Point;
+    use std::path::PathBuf;
+
+    const LEVEL1: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../levels/level1.json");
+
+    fn temp_copy(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "sky-hopper-editor-ui-{}-{name}.json",
+            std::process::id()
+        ));
+        std::fs::copy(LEVEL1, &path).expect("copy level1");
+        path
+    }
+
+    fn ui(name: &str) -> EditorUi {
+        EditorUi::new(LevelEditor::load(temp_copy(name)).expect("load editor"))
+    }
+
+    fn entity_index(ui: &EditorUi, name: &str) -> usize {
+        ui.editor
+            .level
+            .entities
+            .iter()
+            .position(|entity| entity.name() == name)
+            .expect("entity by name")
+    }
+
+    #[test]
+    fn palette_click_adds_an_object_at_the_click_point() {
+        let mut ui = ui("palette");
+        ui.select_palette(PaletteKind::Coin);
+        assert!(ui.palette_active);
+        assert_eq!(ui.editor.palette, PaletteKind::Coin);
+
+        let before = ui.editor.level.entities.len();
+        let click = Point::new(100.0, 120.0);
+        ui.begin_drag(click);
+
+        assert_eq!(ui.editor.level.entities.len(), before + 1);
+        let selected = ui.editor.selected.expect("new object is selected");
+        assert_eq!(ui.editor.level.entities[selected].kind(), "coin");
+        assert_eq!(ui.editor.level.entities[selected].position(), click);
+        assert!(ui.editor.dirty);
+    }
+
+    #[test]
+    fn dragging_moves_the_selected_editable_object() {
+        let mut ui = ui("move");
+        let start = Point::new(380.0, 664.0);
+        ui.begin_drag(start);
+        let index = ui.editor.selected.expect("ground is selected");
+        assert_eq!(ui.editor.level.entities[index].name(), "Ground1");
+
+        ui.drag_to(Point::new(420.0, 664.0));
+        assert_eq!(
+            ui.editor.level.entities[index].position(),
+            Point::new(420.0, 664.0)
+        );
+        assert!(ui.editor.dirty);
+    }
+
+    #[test]
+    fn dragging_the_handle_resizes_the_selected_platform() {
+        let mut ui = ui("resize");
+        let start = Point::new(380.0, 664.0);
+        ui.begin_drag(start);
+        let index = ui.editor.selected.expect("ground is selected");
+        let before = ui.editor.level.entities[index]
+            .size()
+            .expect("platform size");
+        let pos = ui.editor.level.entities[index].position();
+        let handle = Point::new(pos.x + before.x * 0.5, pos.y + before.y * 0.5);
+
+        ui.begin_drag(handle);
+        ui.drag_to(Point::new(handle.x + 20.0, handle.y + 10.0));
+
+        let after = ui.editor.level.entities[index]
+            .size()
+            .expect("platform size");
+        assert!((after.x - (before.x + 40.0)).abs() < 0.01);
+        assert!((after.y - (before.y + 20.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn preserved_house_cannot_be_moved_or_deleted() {
+        let mut ui = ui("preserved");
+        let index = entity_index(&ui, "House");
+        let (min, max) = ui.editor.level.entities[index]
+            .aabb()
+            .expect("house bounds");
+        let center = Point::new((min.x + max.x) * 0.5, (min.y + max.y) * 0.5);
+        let before = ui.editor.level.entities[index].position();
+
+        ui.begin_drag(center);
+        assert!(ui.drag.is_none());
+        assert_eq!(ui.status, "This object cannot be edited");
+
+        ui.drag_to(Point::new(0.0, 0.0));
+        assert_eq!(ui.editor.level.entities[index].position(), before);
+        assert!(!ui.editor.delete_selected());
+        assert_eq!(ui.editor.level.entities[index].position(), before);
+    }
+
+    #[test]
+    fn dragging_near_the_spawn_moves_it() {
+        let mut ui = ui("spawn");
+        let start = ui.editor.level.player_spawn;
+        ui.begin_drag(start);
+        assert!(ui.editor.spawn_selected);
+
+        ui.drag_to(Point::new(700.0, 520.0));
+        assert_eq!(ui.editor.level.player_spawn, Point::new(700.0, 520.0));
+        assert!(ui.editor.dirty);
+    }
+}

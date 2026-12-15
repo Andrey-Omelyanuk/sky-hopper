@@ -1,0 +1,34 @@
+{
+  "format": 1,
+  "name": "level5_house_laser",
+  "world": {
+    "bounds": {
+      "min": { "x": -100.0, "y": -600.0 },
+      "max": { "x": 2100.0, "y": 1000.0 }
+    },
+    "kill_plane_y": 950.0,
+    "gravity": 1500.0
+  },
+  "player_spawn": { "x": 120.0, "y": 600.0 },
+  "entities": [
+    { "kind": "platform", "name": "Ground", "pos": { "x": 1000.0, "y": 664.0 }, "size": { "x": 2000.0, "y": 48.0 }, "casts_shadow": true },
+    { "kind": "house", "name": "House", "pos": { "x": 850.0, "y": 640.0 }, "width": 620.0, "height": 300.0, "wall_thickness": 26.0, "door_height": 180.0 },
+
+    { "kind": "platform", "name": "Step", "pos": { "x": 700.0, "y": 570.0 }, "size": { "x": 140.0, "y": 20.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "HallPlatform", "pos": { "x": 850.0, "y": 470.0 }, "size": { "x": 320.0, "y": 20.0 }, "casts_shadow": true },
+
+    { "kind": "wall", "name": "LeftWall", "pos": { "x": 0.0, "y": 300.0 }, "size": { "x": 60.0, "y": 1400.0 } },
+    { "kind": "wall", "name": "RightWall", "pos": { "x": 2000.0, "y": 300.0 }, "size": { "x": 60.0, "y": 1400.0 } },
+
+    { "kind": "spider", "name": "SpiderLeftBehindWall", "pos": { "x": 430.0, "y": 435.0 }, "trigger_radius": 60.0, "drop_delay": 0.06, "fall_gravity": 4200.0, "max_fall_speed": 1600.0, "recover_delay": 1.4, "climb_speed": 160.0 },
+    { "kind": "spider", "name": "SpiderRightBehindWall", "pos": { "x": 1270.0, "y": 435.0 }, "trigger_radius": 60.0, "drop_delay": 0.06, "fall_gravity": 4200.0, "max_fall_speed": 1600.0, "recover_delay": 1.4, "climb_speed": 160.0 },
+    { "kind": "spider", "name": "SpiderUnderWall", "pos": { "x": 430.0, "y": 620.0 }, "trigger_radius": 40.0, "drop_delay": 0.06, "fall_gravity": 4200.0, "max_fall_speed": 1600.0, "recover_delay": 1.4, "climb_speed": 160.0 },
+
+    { "kind": "coin", "name": "Coin1", "pos": { "x": 620.0, "y": 605.0 } },
+    { "kind": "coin", "name": "Coin2", "pos": { "x": 850.0, "y": 405.0 } },
+    { "kind": "coin", "name": "Coin3", "pos": { "x": 1080.0, "y": 605.0 } },
+    { "kind": "coin", "name": "Coin4", "pos": { "x": 1480.0, "y": 605.0 } },
+
+    { "kind": "goal", "name": "Goal", "pos": { "x": 1780.0, "y": 640.0 } }
+  ]
+}

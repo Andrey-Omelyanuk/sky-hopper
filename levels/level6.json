@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "name": "level6_spider_gallery",
+  "world": {
+    "bounds": {
+      "min": { "x": -100.0, "y": -500.0 },
+      "max": { "x": 2200.0, "y": 1000.0 }
+    },
+    "kill_plane_y": 900.0,
+    "gravity": 1500.0
+  },
+  "player_spawn": { "x": 100.0, "y": 600.0 },
+  "entities": [
+    { "kind": "platform", "name": "Ground", "pos": { "x": 1050.0, "y": 664.0 }, "size": { "x": 2100.0, "y": 48.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ledge1", "pos": { "x": 850.0, "y": 540.0 }, "size": { "x": 160.0, "y": 20.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ledge2", "pos": { "x": 1300.0, "y": 560.0 }, "size": { "x": 160.0, "y": 20.0 }, "casts_shadow": true },
+
+    { "kind": "wall", "name": "LeftWall", "pos": { "x": 0.0, "y": 300.0 }, "size": { "x": 60.0, "y": 1200.0 } },
+    { "kind": "wall", "name": "RightWall", "pos": { "x": 2100.0, "y": 300.0 }, "size": { "x": 60.0, "y": 1200.0 } },
+
+    { "kind": "spider", "name": "Spider1", "pos": { "x": 520.0, "y": 360.0 }, "trigger_radius": 90.0, "drop_delay": 0.06, "fall_gravity": 4200.0, "max_fall_speed": 1600.0, "recover_delay": 0.5, "climb_speed": 420.0 },
+    { "kind": "spider", "name": "Spider2", "pos": { "x": 1050.0, "y": 300.0 }, "trigger_radius": 90.0, "drop_delay": 0.06, "fall_gravity": 4200.0, "max_fall_speed": 1600.0, "recover_delay": 1.4, "climb_speed": 160.0 },
+    { "kind": "spider", "name": "Spider3", "pos": { "x": 1550.0, "y": 340.0 }, "trigger_radius": 120.0, "drop_delay": 0.1, "fall_gravity": 4200.0, "max_fall_speed": 1600.0, "recover_delay": 1.4, "climb_speed": 160.0 },
+
+    { "kind": "coin", "name": "Coin1", "pos": { "x": 520.0, "y": 605.0 } },
+    { "kind": "coin", "name": "Coin2", "pos": { "x": 1050.0, "y": 605.0 } },
+    { "kind": "coin", "name": "Coin3", "pos": { "x": 1550.0, "y": 605.0 } },
+    { "kind": "coin", "name": "Coin4", "pos": { "x": 850.0, "y": 495.0 } },
+    { "kind": "coin", "name": "Coin5", "pos": { "x": 1300.0, "y": 515.0 } },
+
+    { "kind": "goal", "name": "Goal", "pos": { "x": 2000.0, "y": 640.0 } }
+  ]
+}

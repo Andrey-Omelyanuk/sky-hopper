@@ -99,10 +99,7 @@ fn vision_cone_is_150_degrees_and_stops_at_its_range() {
         "cone = {:.2} degrees",
         HALF_ANGLE.to_degrees() * 2.0
     );
-    assert!(
-        VISION_RANGE < 1000.0,
-        "view distance should be bounded, got {VISION_RANGE}"
-    );
+    const { assert!(VISION_RANGE < 1000.0) };
 
     let world = StaticWorld::from_level(&level());
     let mut vision = Vision::new();

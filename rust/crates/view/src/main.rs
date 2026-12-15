@@ -11,6 +11,7 @@
 mod args;
 mod audio;
 mod camera;
+mod captions;
 mod draw;
 mod editor_ui;
 mod lighting;
@@ -22,6 +23,7 @@ use sky_sim::{InputFrame, LevelEditor, Replay, Sim, Weapon, DEFAULT_DT, DEFAULT_
 use std::time::Instant;
 
 use crate::camera::{Camera, Limits};
+use crate::captions::Captions;
 use crate::draw::{OverlayKind, SceneFlags, ScreenState};
 use crate::settings::Settings;
 
@@ -113,7 +115,11 @@ async fn run() -> Result<(), String> {
         .min(viewport.y / camera::DESIGN_HEIGHT)
         .max(0.01);
     let gameplay_zoom = args.zoom * ui_scale;
-    let mut camera = Camera::new(gameplay_zoom, viewport, Limits::GODOT_LEVEL1);
+    let mut camera = Camera::new(
+        gameplay_zoom,
+        viewport,
+        Limits::from_bounds(level.world.bounds),
+    );
     camera.snap_to(sim_world(sim.player().pos));
 
     let mut flags = SceneFlags {
@@ -141,7 +147,11 @@ async fn run() -> Result<(), String> {
 
         camera.snap_to(sim_world(sim.player().pos));
         let hud = args.hud.unwrap_or(false);
+        let mut screenshot_captions = Captions::new();
+        screenshot_captions.level_hint(level_hint(&manifest, &args.level, &level));
+        screenshot_captions.update(ticks_done as f32 / DEFAULT_TICK_RATE as f32);
         draw::draw_frame(&level, &sim, &camera, &flags, hud, &mut lighting);
+        captions::draw(&screenshot_captions, &camera);
         match args.overlay {
             args::OverlayMode::None => draw::draw_overlay(OverlayKind::None, &sim, &camera),
             args::OverlayMode::Menu => {
@@ -193,10 +203,14 @@ async fn run() -> Result<(), String> {
         ScreenState::Menu
     };
     let mut editor: Option<editor_ui::EditorUi> = None;
+    let mut caption_queue = Captions::new();
 
     let mut bench_left = args.bench_frames as i32;
     if bench_left > 0 {
         screen = ScreenState::Playing;
+    }
+    if screen == ScreenState::Playing {
+        caption_queue.level_hint(level_hint(&manifest, &args.level, &level));
     }
     let mut bench_sim: Vec<f32> = Vec::new();
     let mut bench_draw: Vec<f32> = Vec::new();
@@ -216,11 +230,14 @@ async fn run() -> Result<(), String> {
                     screen = ScreenState::Menu;
                 }
                 ScreenState::Editor => {
+                    camera.limits = Limits::from_bounds(level.world.bounds);
                     camera.zoom = gameplay_zoom;
                     camera.snap_to(sim_world(sim.player().pos));
+                    caption_queue.clear();
                     screen = ScreenState::Menu;
                 }
                 ScreenState::Playing => {
+                    caption_queue.clear();
                     screen = ScreenState::Menu;
                     accumulator = 0.0;
                 }
@@ -230,9 +247,24 @@ async fn run() -> Result<(), String> {
         if screen == ScreenState::Menu {
             let count = manifest.levels.len();
             if count > 0 {
+                const PAGE: usize = 5;
                 if is_key_pressed(KeyCode::Up) || is_key_pressed(KeyCode::W) {
                     menu_selected = (menu_selected + count - 1) % count;
                 } else if is_key_pressed(KeyCode::Down) {
+                    menu_selected = (menu_selected + 1) % count;
+                } else if is_key_pressed(KeyCode::PageUp) {
+                    menu_selected = menu_selected.saturating_sub(PAGE);
+                } else if is_key_pressed(KeyCode::PageDown) {
+                    menu_selected = (menu_selected + PAGE).min(count - 1);
+                } else if is_key_pressed(KeyCode::Home) {
+                    menu_selected = 0;
+                } else if is_key_pressed(KeyCode::End) {
+                    menu_selected = count - 1;
+                }
+                let (_, wheel_y) = mouse_wheel();
+                if wheel_y > 0.0 {
+                    menu_selected = (menu_selected + count - 1) % count;
+                } else if wheel_y < 0.0 {
                     menu_selected = (menu_selected + 1) % count;
                 }
             }
@@ -240,6 +272,9 @@ async fn run() -> Result<(), String> {
                 if let Some(entry) = manifest.levels.get(menu_selected) {
                     let path = entry.path(&levels_dir());
                     apply_level(&mut level, &mut sim, &mut lighting, &path)?;
+                    caption_queue.clear();
+                    caption_queue.level_hint(level_hint(&manifest, &path, &level));
+                    camera.limits = Limits::from_bounds(level.world.bounds);
                     camera.zoom = gameplay_zoom;
                     camera.snap_to(sim_world(sim.player().pos));
                     ticks_done = 0;
@@ -259,6 +294,7 @@ async fn run() -> Result<(), String> {
                     match LevelEditor::load(&path) {
                         Ok(model) => {
                             let bounds = model.level.world.bounds;
+                            camera.limits = Limits::from_bounds(bounds);
                             let span_x = (bounds.max.x - bounds.min.x).max(1.0);
                             let span_y = (bounds.max.y - bounds.min.y).max(1.0);
                             camera.zoom = (camera.viewport.x / span_x)
@@ -350,6 +386,14 @@ async fn run() -> Result<(), String> {
                                     lighting::Lighting::new(&new_level, new_sim.static_world());
                                 level = new_level;
                                 sim = new_sim;
+                                let hint = editor
+                                    .as_ref()
+                                    .map(|ui| level_hint(&manifest, &ui.editor.path, &level));
+                                caption_queue.clear();
+                                if let Some(hint) = hint {
+                                    caption_queue.level_hint(hint);
+                                }
+                                camera.limits = Limits::from_bounds(level.world.bounds);
                                 camera.zoom = gameplay_zoom;
                                 camera.snap_to(sim_world(sim.player().pos));
                                 ticks_done = 0;
@@ -371,8 +415,10 @@ async fn run() -> Result<(), String> {
                     }
                 }
                 editor_ui::EditorCommand::Menu => {
+                    camera.limits = Limits::from_bounds(level.world.bounds);
                     camera.zoom = gameplay_zoom;
                     camera.snap_to(sim_world(sim.player().pos));
+                    caption_queue.clear();
                     screen = ScreenState::Menu;
                 }
                 editor_ui::EditorCommand::None => {}
@@ -393,6 +439,7 @@ async fn run() -> Result<(), String> {
             replay_index = 0;
             held_input = InputFrame::default();
             active_weapon = Weapon::None;
+            caption_queue.clear();
             if let Some(sfx) = &mut sfx {
                 sfx.reset(&sim);
             }
@@ -434,6 +481,7 @@ async fn run() -> Result<(), String> {
         }
 
         let frame_dt = get_frame_time().min(0.25);
+        caption_queue.update(frame_dt);
         accumulator += frame_dt;
         let mut steps = 0;
         let sim_started = Instant::now();
@@ -459,6 +507,7 @@ async fn run() -> Result<(), String> {
 
         let draw_started = Instant::now();
         draw::draw_frame(&level, &sim, &camera, &flags, hud, &mut lighting);
+        captions::draw(&caption_queue, &camera);
         let overlay = if sim.gameplay().goal_reached {
             OverlayKind::Win
         } else {
@@ -491,6 +540,20 @@ async fn run() -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Purpose text for the bottom HUD caption, taken from the shared manifest.
+fn level_hint(manifest: &LevelManifest, path: &std::path::Path, level: &Level) -> String {
+    let file = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    manifest
+        .levels
+        .iter()
+        .find(|entry| entry.file == file)
+        .map(|entry| entry.display_subtitle().to_string())
+        .unwrap_or_else(|| level.name.clone())
 }
 
 /// Replace the running level with the selected shared JSON file.

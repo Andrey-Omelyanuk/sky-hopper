@@ -1,16 +1,25 @@
-# Godot Sky Hopper
+# Sky Hopper (Godot version frozen)
+
+## Status
+**The Godot version is frozen.** Do not modify `scenes/`, `scripts/`, `resources/`,
+the Godot `tests/*.gd` suites, or Godot-specific behavior as part of new work.
+It is kept as an archived gameplay/visual reference. All active development,
+fixes and new stories happen only in `rust/`.
 
 ## Overview
-Godot 4 implementation of Sky Hopper and the gameplay reference for the parallel
-Rust port. Scenes, GDScript, lighting, synthesized audio and the headless test
-harness live here.
+Archived Godot 4 implementation of Sky Hopper. Scenes, GDScript, lighting,
+synthesized audio and the headless test harness live here and are preserved as
+the frozen reference.
 
 ## Boundaries
-- Does: runtime loading of `levels/*.json`, level scenes, player/enemy/weapon
-  behavior, vision cone and fog memory, lighting, synthesized sound, HUD,
-  menu and the level editor.
-- Does not: own the Rust simulation or its benchmarks; those live in `rust/`.
-- Does not: create new levels or edit houses/caves/drip sources in the first
+- Does: preserve the archived Godot implementation: runtime loading of
+  `levels/*.json`, level scenes, player/enemy/weapon behavior, vision cone and
+  fog memory, lighting, synthesized sound, HUD, menu and the level editor.
+- Does not: accept new features, fixes or visual changes; the Godot runtime is
+  frozen.
+- Does not: own the active Rust simulation, benchmarks or renderer; those live
+  in `rust/`.
+- Does not: create new levels or edit houses/caves/drip sources in the frozen
   editor version; they are preserved on save.
 
 ## Tech Stack
@@ -32,6 +41,7 @@ art or audio assets: visuals are drawn by code and sounds are synthesized.
   the story behavior it proves.
 
 ## Non-Obvious Rules
+These rules describe the frozen Godot runtime and are kept for reading only.
 - `VisionMask` is a screen-space `CanvasLayer` above the sky and parallax. It
   hides everything outside the cone, including the moon and directional light,
   so vision must not be implemented per-object.
@@ -52,13 +62,19 @@ art or audio assets: visuals are drawn by code and sounds are synthesized.
   edit made in one runtime is visible to the other on the next level load.
 
 ## Verification
-Run from the project root:
+Active verification runs from `rust/` and is defined in `rust/AGENTS.md`:
+- `cargo test --all-targets`
+- `cargo fmt --all -- --check`
+- `cargo clippy --all-targets -- -D warnings`
+
+The archived Godot suite below is kept for reference and is not required for
+new work:
 - `tools/godot/godot --headless --path . --script tests/smoke_test.gd`
 - `tools/godot/godot --headless --path . --script tests/levels_test.gd`
 - `tools/godot/godot --headless --path . --script tests/pit_cave_test.gd`
 - `tools/godot/godot --headless --path . --script tests/level_editor_test.gd`
 
-A story is done when its behavior tests are green, the full suite above passes,
+A story is done when its Rust behavior tests are green, formatting/clippy pass,
 and each `## Поведение` item has a test named after it.
 
 ## Dependencies

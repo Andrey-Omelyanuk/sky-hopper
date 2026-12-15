@@ -1,10 +1,10 @@
 //! World/screen transform and the platformer camera clamp.
 //!
-//! The numbers start from `scenes/player.tscn`: `Camera2D` zoom 1.1, offset
-//! `(0, -50)`, and limits `left=0, top=-300, right=3800`. The Rust camera
-//! reaches lower than Godot's current scene so the underground cave is visible.
+//! Camera limits come from the level contract (`world.bounds`), so editing a
+//! level or moving to another one keeps the camera inside its real extent.
 
 use macroquad::prelude::{vec2, Vec2};
+use sky_sim::Bounds;
 
 /// Design resolution shared with Godot's `project.godot`.
 pub const DESIGN_WIDTH: f32 = 1280.0;
@@ -17,10 +17,12 @@ pub struct Limits {
 }
 
 impl Limits {
-    pub const GODOT_LEVEL1: Self = Self {
-        min: Vec2::new(0.0, -300.0),
-        max: Vec2::new(3800.0, 1000.0),
-    };
+    pub fn from_bounds(bounds: Bounds) -> Self {
+        Self {
+            min: vec2(bounds.min.x, bounds.min.y),
+            max: vec2(bounds.max.x, bounds.max.y),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -114,8 +116,15 @@ mod tests {
 
     const VIEWPORT: Vec2 = Vec2::new(1280.0, 720.0);
 
+    fn level_limits() -> Limits {
+        Limits {
+            min: vec2(0.0, -300.0),
+            max: vec2(3800.0, 1000.0),
+        }
+    }
+
     fn camera() -> Camera {
-        Camera::new(1.1, VIEWPORT, Limits::GODOT_LEVEL1)
+        Camera::new(1.1, VIEWPORT, level_limits())
     }
 
     #[test]
@@ -150,7 +159,7 @@ mod tests {
         let camera = camera();
         assert!((camera.ui_scale() - 1.0).abs() < 0.001);
 
-        let half = Camera::new(0.55, vec2(640.0, 360.0), Limits::GODOT_LEVEL1);
+        let half = Camera::new(0.55, vec2(640.0, 360.0), level_limits());
         assert!((half.ui_scale() - 0.5).abs() < 0.001);
     }
 
@@ -175,6 +184,37 @@ mod tests {
 
         assert!((after - before).length() < 0.01, "{before:?} -> {after:?}");
         assert!((camera.zoom - 1.98).abs() < 0.001);
+    }
+
+    #[test]
+    fn limits_follow_the_level_world_bounds() {
+        let bounds = Bounds {
+            min: sky_sim::Point::new(-40.0, -1000.0),
+            max: sky_sim::Point::new(3860.0, 1050.0),
+        };
+        let limits = Limits::from_bounds(bounds);
+        assert_eq!(limits.min, vec2(-40.0, -1000.0));
+        assert_eq!(limits.max, vec2(3860.0, 1050.0));
+
+        let mut camera = Camera::new(1.1, VIEWPORT, limits);
+        camera.snap_to(vec2(5000.0, 5000.0));
+        let (_, max) = camera.visible_world();
+        assert!((max.x - 3860.0).abs() < 0.01, "max={max:?}");
+        assert!((max.y - 1050.0).abs() < 0.01, "max={max:?}");
+    }
+
+    #[test]
+    fn level2_camera_reaches_its_world_bounds() {
+        let level = sky_sim::Level::from_path(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../levels/level2.json"
+        ))
+        .expect("level2.json should load");
+        let bounds = level.world.bounds;
+        let mut camera = Camera::new(1.1, VIEWPORT, Limits::from_bounds(bounds));
+        camera.snap_to(vec2(5000.0, 5000.0));
+        let (_, max) = camera.visible_world();
+        assert!((max.x - bounds.max.x).abs() < 0.01, "max={max:?}");
     }
 
     #[test]

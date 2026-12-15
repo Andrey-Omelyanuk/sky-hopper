@@ -22,6 +22,105 @@
       "subtitle_en": "Dark tunnels with no way out",
       "scene": "res://scenes/level2.tscn",
       "template": "cave"
+    },
+    {
+      "id": "level3",
+      "name": "level3_jump_lab",
+      "file": "level3.json",
+      "title": "3  ·  Лаборатория прыжка",
+      "title_en": "3  -  Jump Lab",
+      "subtitle": "Короткий и длинный прыжок, высокие уступы",
+      "subtitle_en": "Short and long jumps over high ledges",
+      "scene": "res://scenes/main.tscn",
+      "template": "surface"
+    },
+    {
+      "id": "level4",
+      "name": "level4_blind_climb",
+      "file": "level4.json",
+      "title": "4  ·  Слепые ступени",
+      "title_en": "4  -  Blind Climb",
+      "subtitle": "Конус зрения, факел и память тумана",
+      "subtitle_en": "Vision cone, torch and fog memory",
+      "scene": "res://scenes/main.tscn",
+      "template": "surface"
+    },
+    {
+      "id": "level5",
+      "name": "level5_house_laser",
+      "file": "level5.json",
+      "title": "5  ·  Дом и лазер",
+      "title_en": "5  -  House and Laser",
+      "subtitle": "Стены дома держат луч, проём пропускает",
+      "subtitle_en": "House walls block the beam, the opening does not",
+      "scene": "res://scenes/main.tscn",
+      "template": "surface"
+    },
+    {
+      "id": "level6",
+      "name": "level6_spider_gallery",
+      "file": "level6.json",
+      "title": "6  ·  Галерея пауков",
+      "title_en": "6  -  Spider Gallery",
+      "subtitle": "Падение с паутины, возврат и память",
+      "subtitle_en": "Dropping, returning and remembering spiders",
+      "scene": "res://scenes/level2.tscn",
+      "template": "cave"
+    },
+    {
+      "id": "level7",
+      "name": "level7_echo_cave",
+      "file": "level7.json",
+      "title": "7  ·  Пещера эха",
+      "title_en": "7  -  Echo Cave",
+      "subtitle": "Капли, затухающий звук и скрытая луна",
+      "subtitle_en": "Drips, fading sound and a hidden moon",
+      "scene": "res://scenes/level2.tscn",
+      "template": "cave"
+    },
+    {
+      "id": "level8",
+      "name": "level8_spike_gauntlet",
+      "file": "level8.json",
+      "title": "8  ·  Шиповой коридор",
+      "title_en": "8  -  Spike Gauntlet",
+      "subtitle": "Смерть на шипах, респавн и неуязвимость",
+      "subtitle_en": "Spike death, respawn and invulnerability",
+      "scene": "res://scenes/main.tscn",
+      "template": "surface"
+    },
+    {
+      "id": "level9",
+      "name": "level9_abyss",
+      "file": "level9.json",
+      "title": "9  ·  Пропасть",
+      "title_en": "9  -  Abyss",
+      "subtitle": "Падение ниже kill plane убивает",
+      "subtitle_en": "Falling below the kill plane is fatal",
+      "scene": "res://scenes/main.tscn",
+      "template": "surface"
+    },
+    {
+      "id": "level10",
+      "name": "level10_weapon_range",
+      "file": "level10.json",
+      "title": "10  ·  Оружейный тир",
+      "title_en": "10  -  Weapon Range",
+      "subtitle": "Дальность лазера, фаербол и блокировка",
+      "subtitle_en": "Laser range, fireball and blocking walls",
+      "scene": "res://scenes/level2.tscn",
+      "template": "cave"
+    },
+    {
+      "id": "level11",
+      "name": "level11_two_routes",
+      "file": "level11.json",
+      "title": "11  ·  Два пути",
+      "title_en": "11  -  Two Routes",
+      "subtitle": "Верхний путь с монетами и нижний с шипами",
+      "subtitle_en": "An upper coin route and a spiky lower route",
+      "scene": "res://scenes/main.tscn",
+      "template": "surface"
     }
   ]
 }

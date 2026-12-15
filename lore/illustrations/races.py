@@ -16,7 +16,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 HERE = Path(__file__).resolve().parent
-OUT_POSTER = HERE / "race-portraits.png"
+OUT_POSTER = HERE / "race-portraits-old.png"
 OUT_DIR = HERE / "races"
 
 D = 400
@@ -374,7 +374,7 @@ def main():
     for slug, name, keywords, draw_fn, bg_top, bg_bottom, accent in RACES:
         med = medallion(bg_top, bg_bottom, draw_fn)
         img = card(name, keywords, med, accent)
-        img.save(OUT_DIR / f"{slug}.png")
+        img.save(OUT_DIR / f"{slug}-old.png")
         cards.append(img)
 
     poster = compose(cards)

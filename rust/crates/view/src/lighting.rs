@@ -62,6 +62,9 @@ const FIREBALL_FLASH_ENERGY: f32 = 2.4;
 /// World-space fade-out at the max view distance, so the cone does not end
 /// with a hard circular cut when no wall stops the rays.
 const VISION_FEATHER: f32 = 80.0;
+/// Fraction of `VISION_RANGE` where the cone starts fading with distance.
+/// Visibility degrades smoothly toward the far edge instead of staying flat.
+const VISION_FADE_START: f32 = 0.65;
 const VIGNETTE_STRENGTH: f32 = 0.42;
 
 const VERTEX: &str = r#"#version 100
@@ -248,6 +251,7 @@ uniform float edge_softness;
 #define TAU 6.283185307179586
 #define VISION_RANGE __VISION_RANGE__
 #define VISION_FEATHER __VISION_FEATHER__
+#define VISION_FADE_START __VISION_FADE_START__
 #define RAYS 256.0
 #define LIGHT_DATA_WIDTH 2304.0
 
@@ -284,7 +288,11 @@ void main() {
         // the tight shadow edge so platform silhouettes stay crisp.
         float feather = wall >= VISION_RANGE - 0.5 ? VISION_FEATHER : 6.0;
         float radial = 1.0 - smoothstep(wall, wall + feather, dist);
-        visibility = max(visibility, min(edge, radial));
+        // Farther objects are harder to see: fade softly toward the far edge
+        // even when no wall stops the ray.
+        float distance_fade = 1.0 - smoothstep(
+            VISION_RANGE * VISION_FADE_START, VISION_RANGE, dist);
+        visibility = max(visibility, min(edge, radial) * distance_fade);
     }
 
     gl_FragColor = vec4(0.01, 0.015, 0.03, 1.0 - visibility);
@@ -370,9 +378,7 @@ impl Lighting {
         let world_fragment = WORLD_FRAGMENT
             .replace("__HALF_ANGLE__", &glsl_float(HALF_ANGLE))
             .replace("__VISION_RANGE__", &glsl_float(VISION_RANGE));
-        let mask_fragment = MASK_FRAGMENT
-            .replace("__VISION_RANGE__", &glsl_float(VISION_RANGE))
-            .replace("__VISION_FEATHER__", &glsl_float(VISION_FEATHER));
+        let mask_fragment = mask_fragment_source();
         let world = load_material(
             ShaderSource::Glsl {
                 vertex: VERTEX,
@@ -814,6 +820,13 @@ impl Lighting {
     }
 }
 
+fn mask_fragment_source() -> String {
+    MASK_FRAGMENT
+        .replace("__VISION_RANGE__", &glsl_float(VISION_RANGE))
+        .replace("__VISION_FEATHER__", &glsl_float(VISION_FEATHER))
+        .replace("__VISION_FADE_START__", &glsl_float(VISION_FADE_START))
+}
+
 fn physical_screen_size() -> Vec2 {
     let dpi = screen_dpi_scale();
     vec2(screen_width() * dpi, screen_height() * dpi)
@@ -1001,6 +1014,22 @@ mod tests {
                 "packed {distance} became {decoded}"
             );
         }
+    }
+
+    #[test]
+    fn mask_shader_injects_the_distance_fade() {
+        let source = mask_fragment_source();
+        assert!(
+            !source.contains("__VISION_"),
+            "mask shader still has an unreplaced constant"
+        );
+        assert!(
+            source.contains(
+                "smoothstep(\n            VISION_RANGE * VISION_FADE_START, VISION_RANGE, dist)"
+            ),
+            "mask shader should fade visibility with distance"
+        );
+        const { assert!(VISION_FADE_START > 0.0 && VISION_FADE_START < 1.0) };
     }
 
     #[test]

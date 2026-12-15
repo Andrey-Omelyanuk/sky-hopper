@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "name": "level7_echo_cave",
+  "world": {
+    "bounds": {
+      "min": { "x": -100.0, "y": -200.0 },
+      "max": { "x": 1700.0, "y": 1100.0 }
+    },
+    "kill_plane_y": 1050.0,
+    "gravity": 1500.0
+  },
+  "player_spawn": { "x": 180.0, "y": 800.0 },
+  "entities": [
+    { "kind": "cave_tunnel", "name": "EchoCave", "pos": { "x": 800.0, "y": 840.0 }, "width": 1600.0, "height": 300.0 },
+    { "kind": "platform", "name": "Floor", "pos": { "x": 800.0, "y": 864.0 }, "size": { "x": 1600.0, "y": 48.0 }, "casts_shadow": true },
+    { "kind": "platform", "name": "Ceiling", "pos": { "x": 800.0, "y": 540.0 }, "size": { "x": 1600.0, "y": 20.0 }, "casts_shadow": true },
+
+    { "kind": "wall", "name": "LeftWall", "pos": { "x": 0.0, "y": 700.0 }, "size": { "x": 40.0, "y": 400.0 } },
+    { "kind": "wall", "name": "RightWall", "pos": { "x": 1600.0, "y": 700.0 }, "size": { "x": 40.0, "y": 400.0 } },
+
+    { "kind": "drip", "name": "DripNear", "pos": { "x": 320.0, "y": 552.0 }, "fall": 288.0, "period": 1.8, "radius": 300.0 },
+    { "kind": "drip", "name": "DripMid", "pos": { "x": 800.0, "y": 552.0 }, "fall": 288.0, "period": 2.7, "radius": 220.0 },
+    { "kind": "drip", "name": "DripFar", "pos": { "x": 1250.0, "y": 552.0 }, "fall": 288.0, "period": 3.4, "radius": 180.0 },
+
+    { "kind": "coin", "name": "Coin1", "pos": { "x": 300.0, "y": 805.0 } },
+    { "kind": "coin", "name": "Coin2", "pos": { "x": 800.0, "y": 805.0 } },
+    { "kind": "coin", "name": "Coin3", "pos": { "x": 1250.0, "y": 805.0 } },
+
+    { "kind": "goal", "name": "Goal", "pos": { "x": 1500.0, "y": 840.0 } }
+  ]
+}
